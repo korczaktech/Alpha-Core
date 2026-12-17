@@ -254,7 +254,9 @@ fn validar_permissao_sincronizacao(identidade: &IdentidadeAutenticada) -> Result
 }
 
 fn erro_sincronizacao(erro: String) -> (StatusCode, Json<RespostaErro>) {
-    let _ = erro;
+    if let Some(mensagem) = erro.strip_prefix("entrada:") {
+        return resposta_evento(StatusCode::BAD_REQUEST, "dados_sincronizacao_invalidos", mensagem);
+    }
     resposta_evento(
         StatusCode::SERVICE_UNAVAILABLE,
         "falha_na_sincronizacao",
