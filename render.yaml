@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: alpha-core
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /saude
+    envVars:
+      - key: APP_ENV
+        value: producao
+      - key: BIND_ADDR
+        value: 0.0.0.0:10000
+      - key: LOG_LEVEL
+        value: info
+      - key: CHAVE_TOKEN
+        sync: false
+      - key: EMISSOR_TOKEN
+        value: korczaktech
+      - key: AUDIENCIA_TOKEN
+        value: alpha-core
+      - key: VERSOES_APLICATIVOS
+        sync: false
+      - key: CHAVES_PUBLICAS_APLICATIVOS
+        sync: false
+      - key: ORIGENS_PERMITIDAS
+        value: "[]"
