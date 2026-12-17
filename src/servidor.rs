@@ -23,7 +23,7 @@ pub async fn executar() -> Result<(), String> {
 
     let endereco = configuracao.endereco;
     let eventos = ServicoEventos::conectar(&configuracao).await?;
-    let aplicacao = construir_aplicacao_com_eventos(configuracao, eventos);
+    let aplicacao = construir_aplicacao_com_eventos(configuracao, Some(eventos));
 
     let ouvinte = tokio::net::TcpListener::bind(endereco)
         .await
