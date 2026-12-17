@@ -20,6 +20,9 @@
 | JANELA_LIMITE_SEGUNDOS | Não | Duração da janela; padrão 60 |
 | TAMANHO_MAXIMO_CORPO_BYTES | Não | Limite de corpo; padrão 65536 e máximo 1048576 |
 | TOLERANCIA_ASSINATURA_SEGUNDOS | Não | Janela de validade da assinatura; padrão 300 |
+| ACEITAR_ASSINATURA_LEGADA | Não | Padrão true durante migração; false bloqueia clientes sem versão de assinatura 1 |
+| IDENTIFICADOR_CHAVE_SERVIDOR | Não | Identificador público da chave do servidor; padrão alpha-core-01 |
+| CHAVE_PRIVADA_SERVIDOR | Para assinar respostas | Semente Ed25519 de 32 bytes em Base64; manter somente no Render |
 | APLICATIVO_ADMINISTRATIVO | Não | Identificador do aplicativo fundador; padrão alpha-admin |
 | SUJEITOS_FUNDADORES | Não | Lista JSON de sujeitos autorizados; padrão [] (acesso fechado) |
 | INTERVALO_TELEMETRIA_SEGUNDOS | Não | Intervalo de agregação em lote; padrão 60, mínimo 10 |
