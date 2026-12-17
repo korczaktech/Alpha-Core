@@ -530,14 +530,25 @@ impl ServicoTelemetria {
         Ok(resultados)
     }
 
-    pub async fn consultar_saude(&self, versao: &str) -> Result<SaudePrivada, String> {
+    pub async fn consultar_saude(&self, versao: &str, aplicativos_configurados: Vec<String>) -> Result<SaudePrivada, String> {
         let consultado_em = agora();
         let mongodb = if self.cliente.database("admin").run_command(doc! { "ping": 1 }).await.is_ok() {
             "operacional"
         } else {
             "indisponivel"
         };
-        let aplicativos = self.consultar_aplicativos().await?;
+        let mut aplicativos = self.consultar_aplicativos().await?;
+        for aplicativo in aplicativos_configurados {
+            if !aplicativos.iter().any(|item| item.aplicativo == aplicativo) {
+                aplicativos.push(EstadoAplicativo {
+                    aplicativo,
+                    versao: String::new(),
+                    ultimo_sinal: 0,
+                    estado: "sem_sinal".to_owned(),
+                });
+            }
+        }
+        aplicativos.sort_by(|a, b| a.aplicativo.cmp(&b.aplicativo));
         Ok(SaudePrivada {
             servico: "alpha-core".to_owned(),
             estado: if mongodb == "operacional" { "operacional" } else { "degradado" }.to_owned(),
