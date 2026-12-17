@@ -650,6 +650,7 @@ mod testes {
             janela_limite_segundos: 60,
             tamanho_maximo_corpo: 65_536,
             tolerancia_assinatura_segundos: 300,
+            aceitar_assinatura_legada: true,
             aplicativo_administrativo: "alpha-admin".to_owned(),
             sujeitos_fundadores: HashSet::from(["fundador-teste".to_owned()]),
             intervalo_telemetria_segundos: 60,
