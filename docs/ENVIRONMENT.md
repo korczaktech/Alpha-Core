@@ -27,7 +27,7 @@
 2. Clone o repositório.
 3. Copie .env.example para .env.
 4. Gere um segredo aleatório para CHAVE_TOKEN.
-5. Cadastre pelo menos uma versão permitida e uma chave pública válida para cada aplicativo habilitado.
+5. Cadastre pelo menos uma versão permitida e uma chave pública válida para cada aplicativo habilitado.\n6. Cadastre o aplicativo alpha-admin e sua chave pública.\n7. Configure SUJEITOS_FUNDADORES como uma lista JSON com os valores exatos do claim sub dos fundadores. Deixe [] para manter o acesso administrativo fechado.\n8. Inclua telemetria:ler no token do aplicativo administrativo e telemetria:enviar nos aplicativos que enviarão heartbeat.
 6. Execute os comandos de qualidade documentados no README.
 
 Os valores de .env.example são ilustrativos. O serviço não inicia enquanto as configurações obrigatórias não forem substituídas por valores válidos.
@@ -53,7 +53,7 @@ A chave privada não deve ser enviada ao GitHub nem configurada no Render. O seg
 
 ## MongoDB Atlas
 
-O barramento utiliza MongoDB Atlas para persistir eventos e inscrições. Configure MONGODB_URI com a URI TLS do cluster e MONGODB_BANCO com o nome do banco. Use usuário dedicado com permissões mínimas sobre esse banco e libere somente o acesso de rede necessário ao Render. A URI real deve existir somente no ambiente de execução.
+O barramento, o Delta Sync e a telemetria utilizam MongoDB Atlas para persistir eventos, inscrições, deltas, resumos agregados e heartbeats. Configure MONGODB_URI com a URI TLS do cluster e MONGODB_BANCO com o nome do banco. Use usuário dedicado com permissões mínimas sobre esse banco e libere somente o acesso de rede necessário ao Render. A URI real deve existir somente no ambiente de execução.
 
 ## Render
 
