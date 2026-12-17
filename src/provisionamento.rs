@@ -67,8 +67,8 @@ pub fn provisionar_fundador(versao: &str) -> Result<(), String> {
     ).map_err(|e| format!("Falha ao emitir JWT: {e}"))?;
 
     let chaves_publicas = serde_json::json!({
-        APLICATIVO: {
-            IDENTIFICADOR_CHAVE: STANDARD.encode(chave.verifying_key().to_bytes())
+        "alpha-admin": {
+            "admin-web-01": STANDARD.encode(chave.verifying_key().to_bytes())
         }
     });
     let pacote = PacoteProvisionamento {
