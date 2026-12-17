@@ -20,6 +20,10 @@
 | JANELA_LIMITE_SEGUNDOS | Não | Duração da janela; padrão 60 |
 | TAMANHO_MAXIMO_CORPO_BYTES | Não | Limite de corpo; padrão 65536 e máximo 1048576 |
 | TOLERANCIA_ASSINATURA_SEGUNDOS | Não | Janela de validade da assinatura; padrão 300 |
+| APLICATIVO_ADMINISTRATIVO | Não | Identificador do aplicativo fundador; padrão alpha-admin |
+| SUJEITOS_FUNDADORES | Não | Lista JSON de sujeitos autorizados; padrão [] (acesso fechado) |
+| INTERVALO_TELEMETRIA_SEGUNDOS | Não | Intervalo de agregação em lote; padrão 60, mínimo 10 |
+| RETENCAO_TELEMETRIA_DIAS | Não | Retenção TTL dos resumos; padrão 90, máximo 3650 |
 
 ## Desenvolvimento local
 
@@ -28,7 +32,7 @@
 3. Copie .env.example para .env.
 4. Gere um segredo aleatório para CHAVE_TOKEN.
 5. Cadastre pelo menos uma versão permitida e uma chave pública válida para cada aplicativo habilitado.\n6. Cadastre o aplicativo alpha-admin e sua chave pública.\n7. Configure SUJEITOS_FUNDADORES como uma lista JSON com os valores exatos do claim sub dos fundadores. Deixe [] para manter o acesso administrativo fechado.\n8. Inclua telemetria:ler no token do aplicativo administrativo e telemetria:enviar nos aplicativos que enviarão heartbeat.
-6. Execute os comandos de qualidade documentados no README.
+9. Execute os comandos de qualidade documentados no README.
 
 Os valores de .env.example são ilustrativos. O serviço não inicia enquanto as configurações obrigatórias não forem substituídas por valores válidos.
 
