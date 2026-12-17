@@ -295,6 +295,9 @@ pub async fn validar_requisicao(
     let conteudo_assinado = montar_conteudo_assinado(
         partes.method.as_str(),
         caminho,
+        &aplicativo,
+        &versao,
+        &identificador_chave,
         &data_texto,
         &nonce,
         &token,
