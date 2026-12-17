@@ -708,6 +708,7 @@ mod testes {
             .header("authorization", format!("Bearer {token}"))
             .header("x-aplicativo", "acta")
             .header("x-versao-aplicativo", "1.0.0")
+            .header("x-versao-assinatura", "1")
             .header("content-type", "application/json")
             .header("x-chave-id", "instalacao-1")
             .header("x-data-assinatura", data)
