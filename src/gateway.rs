@@ -56,9 +56,8 @@ pub async fn validar_requisicao(
     let endereco_ip_encaminhado = if estado.configuracao.confiar_ip_encaminhado {
         partes
             .headers
-            .get("x-forwarded-for")
+            .get("cf-connecting-ip")
             .and_then(|valor| valor.to_str().ok())
-            .and_then(|valor| valor.split(',').next_back())
             .and_then(|valor| valor.trim().parse::<IpAddr>().ok())
     } else {
         None
