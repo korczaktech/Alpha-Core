@@ -37,7 +37,7 @@ pub struct ResumoTelemetria {
     pub latencia_media_ms: f64,
     pub latencia_maxima_ms: u64,
     pub latencia_buckets: Vec<ContadorLatencia>,
-    pub contas_ativas: usize,
+    pub contas_ativas: u64,
     pub planos: Vec<ContadorPlano>,
     pub aplicativos: Vec<ContadorAplicativo>,
     pub rotas: Vec<ContadorRota>,
@@ -190,7 +190,9 @@ impl Acumulador {
             self.latencia_buckets[indice] += total;
         }
         self.contas_ativas.extend(outro.contas_ativas);
-        self.planos.extend(outro.planos);
+        for (sujeito, plano) in outro.planos {
+            self.planos.entry(sujeito).or_insert(plano);
+        }
         for (chave, valor) in outro.aplicativos {
             somar_contador(self.aplicativos.entry(chave).or_default(), valor);
         }
@@ -442,7 +444,7 @@ impl ServicoTelemetria {
             latencia_media_ms,
             latencia_maxima_ms: acumulador.latencia_maxima_us / 1000,
             latencia_buckets,
-            contas_ativas: acumulador.contas_ativas.len(),
+            contas_ativas: acumulador.contas_ativas.len() as u64,
             planos: planos.into_iter().map(|(plano, contas)| ContadorPlano { plano, contas }).collect(),
             aplicativos,
             rotas,
