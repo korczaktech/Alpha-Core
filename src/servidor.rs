@@ -181,6 +181,9 @@ mod testes {
         let conteudo = montar_conteudo_assinado(
             "POST",
             "/api/v1/gateway/verificar",
+            "acta",
+            "1.0.0",
+            "instalacao-1",
             &data,
             nonce,
             &token,
