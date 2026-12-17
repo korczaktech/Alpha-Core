@@ -30,6 +30,8 @@ pub struct Configuracao {
     pub sujeitos_fundadores: HashSet<String>,
     pub intervalo_telemetria_segundos: u64,
     pub retencao_telemetria_dias: u64,
+    pub identificador_chave_servidor: String,
+    pub chave_privada_servidor: Option<[u8; 32]>,
 }
 
 impl Configuracao {
@@ -44,6 +46,23 @@ impl Configuracao {
         let mongodb_uri = ler_obrigatoria("MONGODB_URI")?;
         let mongodb_banco = ler_variavel("MONGODB_BANCO", "alpha_core")?;
         validar_tamanho_segredo_token(&segredo_token)?;
+
+        let identificador_chave_servidor = ler_variavel("IDENTIFICADOR_CHAVE_SERVIDOR", "alpha-core-01")?;
+        if identificador_chave_servidor.trim().is_empty()
+            || identificador_chave_servidor.len() > 128
+            || !identificador_chave_servidor.bytes().all(|caractere| caractere.is_ascii_alphanumeric() || matches!(caractere, b'.' | b'_' | b'-'))
+        {
+            return Err("IDENTIFICADOR_CHAVE_SERVIDOR possui formato invalido".to_owned());
+        }
+        let chave_privada_servidor = match env::var("CHAVE_PRIVADA_SERVIDOR") {
+            Ok(valor) if !valor.trim().is_empty() => {
+                let bytes = STANDARD.decode(valor.trim()).map_err(|_| "CHAVE_PRIVADA_SERVIDOR precisa estar em Base64".to_owned())?;
+                let chave: [u8; 32] = bytes.try_into().map_err(|_| "CHAVE_PRIVADA_SERVIDOR precisa conter 32 bytes Ed25519".to_owned())?;
+                Some(chave)
+            }
+            Ok(_) | Err(env::VarError::NotPresent) => None,
+            Err(erro) => return Err(format!("Nao foi possivel ler CHAVE_PRIVADA_SERVIDOR: {erro}")),
+        };
 
         let emissor_token = ler_variavel("EMISSOR_TOKEN", "korczaktech")?;
         let audiencia_token = ler_variavel("AUDIENCIA_TOKEN", "alpha-core")?;
@@ -141,6 +160,8 @@ impl Configuracao {
             sujeitos_fundadores,
             intervalo_telemetria_segundos,
             retencao_telemetria_dias,
+            identificador_chave_servidor,
+            chave_privada_servidor,
         };
 
         if configuracao.limite_por_ip == 0
