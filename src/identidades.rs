@@ -416,7 +416,6 @@ mod testes {
                 .unwrap()
         );
 
-        let agora = DateTime::now().timestamp_millis() / 1000;
         servico
             .revogar_token(RevogacaoToken {
                 identificador_token: "token-integracao-00000001".to_owned(),
