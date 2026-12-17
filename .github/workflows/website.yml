@@ -1,41 +1,71 @@
-name: Publicar website temporario
 
+name: Publicar console temporário
 on:
   push:
-    branches:
-      - main
+    branches: [main]
     paths:
       - "website/**"
       - ".github/workflows/website.yml"
   workflow_dispatch:
-
 permissions:
   contents: read
   pages: write
   id-token: write
-
 concurrency:
   group: website
   cancel-in-progress: true
-
 jobs:
+  validar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Validar HTML e arquivos locais
+        run: |
+          python3 - <<'PY'
+          from html.parser import HTMLParser
+          from pathlib import Path
+          root = Path("website")
+          class Audit(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.refs = []
+                  self.ids = set()
+                  self.duplicates = []
+              def handle_starttag(self, tag, attrs):
+                  attrs = dict(attrs)
+                  ref = attrs.get("src") or attrs.get("href")
+                  if ref and not ref.startswith(("https://", "http://", "#", "data:")):
+                      self.refs.append(ref)
+                  ident = attrs.get("id")
+                  if ident:
+                      if ident in self.ids:
+                          self.duplicates.append(ident)
+                      self.ids.add(ident)
+          pages = list(root.glob("*.html"))
+          assert pages, "Nenhuma página HTML encontrada"
+          for page in pages:
+              audit = Audit()
+              audit.feed(page.read_text(encoding="utf-8"))
+              missing = [ref for ref in audit.refs if not (root / ref).is_file()]
+              assert not missing, f"{page}: referências ausentes: {missing}"
+              assert not audit.duplicates, f"{page}: IDs duplicados: {audit.duplicates}"
+              assert "<title>" in page.read_text(encoding="utf-8"), f"{page}: title ausente"
+          print(f"{len(pages)} páginas verificadas.")
+          PY
+      - name: Validar JavaScript
+        run: node --check website/app.js
   publicar:
+    needs: validar
     environment:
       name: github-pages
       url: ${{ steps.publicacao.outputs.page_url }}
     runs-on: ubuntu-latest
     steps:
-      - name: Baixar repositorio
-        uses: actions/checkout@v7
-
-      - name: Configurar GitHub Pages
-        uses: actions/configure-pages@v6
-
-      - name: Preparar arquivos do site
-        uses: actions/upload-pages-artifact@v5
+      - uses: actions/checkout@v7
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: website
-
-      - name: Publicar website
+      - name: Publicar console
         id: publicacao
         uses: actions/deploy-pages@v5
