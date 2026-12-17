@@ -224,19 +224,20 @@ fn ler_arquivo_ou_variavel(
     padrao: Option<&str>,
 ) -> Result<String, String> {
     match std::fs::read_to_string(caminho) {
+        Ok(valor) if !valor.trim().is_empty() => return Ok(valor),
+        Ok(_) => {}
+        Err(erro) if erro.kind() == std::io::ErrorKind::NotFound => {}
+        Err(erro) => return Err(format!("Nao foi possivel ler {caminho}: {erro}")),
+    }
+
+    match env::var(nome_variavel) {
         Ok(valor) if !valor.trim().is_empty() => Ok(valor),
-        Ok(_) | Err(ref erro) if erro.kind() == std::io::ErrorKind::NotFound => {
-            match env::var(nome_variavel) {
-                Ok(valor) if !valor.trim().is_empty() => Ok(valor),
-                Ok(_) => padrao
-                    .map(str::to_owned)
-                    .ok_or_else(|| format!("O arquivo {caminho} ou a variavel {nome_variavel} precisa conter dados")),
-                Err(env::VarError::NotPresent) => padrao
-                    .map(str::to_owned)
-                    .ok_or_else(|| format!("Configure o arquivo {caminho} ou a variavel {nome_variavel}")),
-                Err(erro) => Err(format!("Nao foi possivel ler {nome_variavel}: {erro}")),
-            }
-        }
-        Err(erro) => Err(format!("Nao foi possivel ler {caminho}: {erro}")),
+        Ok(_) => padrao
+            .map(str::to_owned)
+            .ok_or_else(|| format!("O arquivo {caminho} ou a variavel {nome_variavel} precisa conter dados")),
+        Err(env::VarError::NotPresent) => padrao
+            .map(str::to_owned)
+            .ok_or_else(|| format!("Configure o arquivo {caminho} ou a variavel {nome_variavel}")),
+        Err(erro) => Err(format!("Nao foi possivel ler {nome_variavel}: {erro}")),
     }
 }
