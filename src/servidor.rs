@@ -201,7 +201,8 @@ fn validar_permissao(
 }
 
 fn erro_evento(erro: String) -> (StatusCode, Json<RespostaErro>) {
-    resposta_evento(StatusCode::BAD_REQUEST, "operacao_de_evento_invalida", &erro)
+    let _ = erro;
+    resposta_evento(StatusCode::SERVICE_UNAVAILABLE, "falha_no_barramento", "Nao foi possivel concluir a operacao no barramento de eventos")
 }
 
 fn resposta_evento(
