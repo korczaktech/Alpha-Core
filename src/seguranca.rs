@@ -33,6 +33,12 @@ pub fn validar_token(token: &str, configuracao: &Configuracao) -> Result<DadosTo
     {
         return Err("Identificador unico do token invalido".to_owned());
     }
+    let agora = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |duracao| duracao.as_secs());
+    if dados.claims.expira_em > agora.saturating_add(31_536_000) {
+        return Err("Validade do token ultrapassa 365 dias".to_owned());
+    }
 
     Ok(dados.claims)
 }
