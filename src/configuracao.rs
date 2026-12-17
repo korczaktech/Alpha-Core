@@ -94,7 +94,7 @@ impl Configuracao {
         let mut origens_permitidas = Vec::new();
 
         for origem in origens {
-            if !(origem.starts_with("https://") || origem.starts_with("http://")) {
+            if !origem.starts_with("https://") && !origem.starts_with("http://") {
                 return Err(format!("Origem CORS precisa usar HTTP ou HTTPS: {origem}"));
             }
             let valor = HeaderValue::from_str(&origem)
