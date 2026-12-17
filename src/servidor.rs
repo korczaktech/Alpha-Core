@@ -1,4 +1,5 @@
 use std::net::SocketAddr;
+use std::time::Duration;
 
 use axum::extract::{Extension, Path, State};
 use axum::http::{HeaderName, Method, StatusCode, header::AUTHORIZATION};
@@ -15,6 +16,7 @@ use crate::eventos::{EventoRecebido, LimiteConsulta, NovaInscricao, NovoEvento, 
 use crate::gateway::{EstadoAplicacao, validar_requisicao};
 use crate::identidades::{NovaChavePublica, RevogacaoChave, RevogacaoToken, ServicoIdentidades};
 use crate::modelos::{IdentidadeAutenticada, RespostaErro, RespostaGateway, RespostaSaude};
+use mongodb::options::ClientOptions;
 use crate::sincronizacao::{ConsultaDeltas, NovaInscricaoSincronizacao, NovoDelta, ResultadoConsultaDeltas, ResultadoPublicacaoDelta, ServicoSincronizacao};
 use crate::telemetria::{RegistroAuditoriaAgregada, ResumoTelemetria, SaudePrivada, ServicoTelemetria};
 use crate::{NOME_SERVICO, VERSAO_SERVICO};
@@ -26,9 +28,16 @@ pub async fn executar() -> Result<(), String> {
     tracing_subscriber::fmt().with_env_filter(nivel_log).with_target(false).compact().init();
 
     let endereco = configuracao.endereco;
-    let cliente = mongodb::Client::with_uri_str(&configuracao.mongodb_uri)
+    let mut opcoes_mongodb = ClientOptions::parse(&configuracao.mongodb_uri)
         .await
-        .map_err(|erro| format!("Falha ao conectar ao MongoDB: {erro}"))?;
+        .map_err(|erro| format!("URI do MongoDB invalida: {erro}"))?;
+    opcoes_mongodb.max_pool_size = Some(10);
+    opcoes_mongodb.min_pool_size = Some(0);
+    opcoes_mongodb.connect_timeout = Some(Duration::from_secs(10));
+    opcoes_mongodb.server_selection_timeout = Some(Duration::from_secs(10));
+    opcoes_mongodb.max_idle_time = Some(Duration::from_secs(60));
+    let cliente = mongodb::Client::with_options(opcoes_mongodb)
+        .map_err(|erro| format!("Falha ao configurar cliente MongoDB: {erro}"))?;
     let eventos = ServicoEventos::conectar(&cliente, &configuracao.mongodb_banco).await?;
     let sincronizacao = ServicoSincronizacao::conectar(&cliente, &configuracao.mongodb_banco).await?;
     let identidades = ServicoIdentidades::conectar(&cliente, &configuracao).await?;
