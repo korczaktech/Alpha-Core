@@ -52,7 +52,7 @@ impl Configuracao {
             return Err("Cada aplicativo cadastrado precisa ter pelo menos uma versao permitida".to_owned());
         }
 
-        let chaves_texto = ler_variavel("CHAVES_PUBLICAS_APLICATIVOS", "{}")?;
+        let chaves_texto = ler_arquivo_obrigatorio("/etc/secrets/CHAVES_PUBLICAS.JSON")?;
         let chaves_json = if chaves_texto.trim().is_empty() {
             "{}"
         } else {
@@ -60,7 +60,7 @@ impl Configuracao {
         };
         let chaves_codificadas: HashMap<String, HashMap<String, String>> =
             serde_json::from_str(chaves_json)
-                .map_err(|erro| format!("CHAVES_PUBLICAS_APLICATIVOS invalido: {erro}"))?;
+                .map_err(|erro| format!("Arquivo CHAVES_PUBLICAS.JSON invalido: {erro}"))?;
 
         let mut chaves_aplicativos = HashMap::new();
 
