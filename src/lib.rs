@@ -1,4 +1,5 @@
 pub mod configuracao;
+pub mod criptografia;
 pub mod eventos;
 pub mod gateway;
 pub mod identidades;
