@@ -16,6 +16,7 @@ pub struct ServicoEventos {
     inscricoes: Collection<DocumentoInscricao>,
 }
 
+#[allow(dead_code)]
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct DocumentoEvento {
     #[serde(rename = "_id")]
@@ -183,7 +184,7 @@ impl ServicoEventos {
         let mut destinos = Vec::new();
         while let Some(inscricao) = inscricoes.try_next().await
             .map_err(|erro| format!("Falha ao ler inscricoes: {erro}"))? {
-            if inscricao.aplicativo != origem
+            if inscricao.ativo && inscricao.tipo == novo.tipo && inscricao.aplicativo != origem
                 && novo.destinatario.as_ref().is_none_or(|destino| destino == &inscricao.aplicativo)
             {
                 destinos.push(inscricao.aplicativo);
@@ -607,8 +608,7 @@ impl ServicoEventos {
         ).await.map_err(|erro| format!("Falha ao reagendar evento: {erro}"))?;
         Ok(resultado.modified_count == 1)
     }
-
-
+}
 
 fn validar_tipo(tipo: &str) -> Result<(), String> {
     if tipo.is_empty() || tipo.len() > 100
