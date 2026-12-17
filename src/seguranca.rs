@@ -1,0 +1,164 @@
+use std::time::Duration;
+
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
+use ed25519_dalek::{Signature, Verifier};
+use jsonwebtoken::{decode, Algorithm, DecodingKey, Validation};
+use sha2::{Digest, Sha256};
+
+use crate::configuracao::Configuracao;
+use crate::modelos::DadosToken;
+
+pub fn validar_token(token: &str, configuracao: &Configuracao) -> Result<DadosToken, String> {
+    let mut validacao = Validation::new(Algorithm::HS256);
+    validacao.set_issuer(&[configuracao.emissor_token.as_str()]);
+    validacao.set_audience(&[configuracao.audiencia_token.as_str()]);
+    validacao.validate_exp = true;
+    validacao.leeway = 0;
+
+    let dados = decode::<DadosToken>(
+        token,
+        &DecodingKey::from_secret(&configuracao.segredo_token),
+        &validacao,
+    )
+    .map_err(|_| "Token ausente, invalido ou expirado".to_owned())?;
+
+    if dados.claims.sujeito.trim().is_empty() || dados.claims.aplicativo.trim().is_empty() {
+        return Err("Token sem identidade valida".to_owned());
+    }
+
+    Ok(dados.claims)
+}
+
+pub fn validar_assinatura(
+    configuracao: &Configuracao,
+    aplicativo: &str,
+    identificador_chave: &str,
+    assinatura_texto: &str,
+    conteudo_assinado: &[u8],
+) -> Result<(), String> {
+    let chave = configuracao
+        .chaves_aplicativos
+        .get(aplicativo)
+        .and_then(|chaves| chaves.get(identificador_chave))
+        .ok_or_else(|| "Chave publica nao cadastrada".to_owned())?;
+
+    let bytes_assinatura = STANDARD
+        .decode(assinatura_texto)
+        .map_err(|_| "Assinatura em formato invalido".to_owned())?;
+
+    let assinatura = Signature::from_slice(&bytes_assinatura)
+        .map_err(|_| "Assinatura com tamanho invalido".to_owned())?;
+
+    chave
+        .verify(conteudo_assinado, &assinatura)
+        .map_err(|_| "Assinatura nao confere".to_owned())
+}
+
+pub fn montar_conteudo_assinado(
+    metodo: &str,
+    caminho: &str,
+    data: &str,
+    nonce: &str,
+    corpo: &[u8],
+) -> Vec<u8> {
+    let resumo_corpo = Sha256::digest(corpo);
+    let resumo_texto = hex::encode(resumo_corpo);
+    format!("{metodo}\n{caminho}\n{data}\n{nonce}\n{resumo_texto}").into_bytes()
+}
+
+pub fn data_dentro_da_validade(data: i64, agora: i64, tolerancia: u64) -> bool {
+    data.abs_diff(agora) <= tolerancia
+}
+
+pub fn validade_nonce(tolerancia: u64) -> Duration {
+    Duration::from_secs(tolerancia.saturating_mul(2))
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    use base64::engine::general_purpose::STANDARD;
+    use ed25519_dalek::{Signer, SigningKey};
+    use std::collections::HashMap;
+
+    fn configuracao_com_chave(chave: &SigningKey) -> Configuracao {
+        let mut chaves = HashMap::new();
+        chaves.insert("instalacao-1".to_owned(), chave.verifying_key());
+
+        let mut aplicativos = HashMap::new();
+        aplicativos.insert("acta".to_owned(), chaves);
+
+        Configuracao {
+            endereco: "127.0.0.1:8080".parse().unwrap(),
+            nivel_log: "info".to_owned(),
+            segredo_token: b"segredo-de-teste-com-mais-de-32-bytes".to_vec(),
+            emissor_token: "korczaktech".to_owned(),
+            audiencia_token: "alpha-core".to_owned(),
+            versoes_aplicativos: HashMap::new(),
+            chaves_aplicativos: aplicativos,
+            origens_permitidas: Vec::new(),
+            limite_por_ip: 100,
+            limite_por_conta: 50,
+            janela_limite_segundos: 60,
+            tamanho_maximo_corpo: 65_536,
+            tolerancia_assinatura_segundos: 300,
+        }
+    }
+
+    #[test]
+    fn valida_assinatura_ed25519() {
+        let chave = SigningKey::from_bytes(&[7_u8; 32]);
+        let configuracao = configuracao_com_chave(&chave);
+        let conteudo = montar_conteudo_assinado("POST", "/api/v1/gateway/verificar", "100", "nonce-1", b"{}");
+        let assinatura = chave.sign(&conteudo);
+        let assinatura_texto = STANDARD.encode(assinatura.to_bytes());
+
+        assert!(validar_assinatura(
+            &configuracao,
+            "acta",
+            "instalacao-1",
+            &assinatura_texto,
+            &conteudo
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn rejeita_assinatura_alterada() {
+        let chave = SigningKey::from_bytes(&[8_u8; 32]);
+        let configuracao = configuracao_com_chave(&chave);
+        let assinatura = STANDARD.encode([0_u8; 64]);
+
+        assert!(validar_assinatura(
+            &configuracao,
+            "acta",
+            "instalacao-1",
+            &assinatura,
+            b"conteudo"
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn rejeita_assinatura_de_aplicativo_desconhecido() {
+        let chave = SigningKey::from_bytes(&[9_u8; 32]);
+        let configuracao = configuracao_com_chave(&chave);
+
+        assert!(validar_assinatura(&configuracao, "desconhecido", "instalacao-1", "", b"").is_err());
+    }
+
+    #[test]
+    fn identifica_data_fora_da_janela() {
+        assert!(data_dentro_da_validade(1_000, 1_100, 100));
+        assert!(!data_dentro_da_validade(1_000, 1_101, 100));
+    }
+
+    #[test]
+    fn conteudo_assinado_muda_com_o_corpo() {
+        let primeiro = montar_conteudo_assinado("POST", "/rota", "100", "nonce", b"um");
+        let segundo = montar_conteudo_assinado("POST", "/rota", "100", "nonce", b"dois");
+
+        assert_ne!(primeiro, segundo);
+    }
+}
