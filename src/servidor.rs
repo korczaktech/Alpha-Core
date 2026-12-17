@@ -258,7 +258,11 @@ async fn consultar_saude_privada(
 ) -> Result<Json<SaudePrivada>, (StatusCode, Json<RespostaErro>)> {
     validar_acesso_fundador(&estado, &identidade)?;
     let servico = obter_telemetria(&estado)?;
-    Ok(Json(servico.consultar_saude(VERSAO_SERVICO).await))
+    servico
+        .consultar_saude(VERSAO_SERVICO)
+        .await
+        .map(Json)
+        .map_err(erro_telemetria)
 }
 
 async fn consultar_auditoria(
