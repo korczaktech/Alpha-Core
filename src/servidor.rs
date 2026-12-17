@@ -128,6 +128,7 @@ fn construir_aplicacao_com_servicos(
     Router::new()
         .route("/saude", get(consultar_saude))
         .route("/api/v1/identidades/chave-servidor", get(consultar_chave_publica_servidor))
+        .route("/api/v1/identidades/criptografia", get(consultar_perfil_criptografico))
         .with_state(estado_publico)
         .merge(rotas_protegidas)
         .layer(axum::extract::DefaultBodyLimit::max(tamanho_maximo))
@@ -141,6 +142,12 @@ struct RespostaChavePublicaServidor {
     algoritmo: String,
     protocolo: u16,
     chave_publica: String,
+}
+
+async fn consultar_perfil_criptografico(
+    State(estado): State<EstadoAplicacao>,
+) -> Json<crate::criptografia::PerfilCriptografico> {
+    Json(crate::criptografia::consultar_perfil(estado.configuracao.chave_privada_servidor.is_some()))
 }
 
 async fn consultar_chave_publica_servidor(
