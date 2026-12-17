@@ -19,13 +19,13 @@
 | Roteador de Eventos | 2 | Publicacao, inscricao, persistencia e entrega de eventos |
 | Delta Sync | 3 | Inscricoes de recursos, armazenamento de alteracoes leves, cursores e consulta incremental |
 | Telemetria Privada | 4 | Metricas agregadas, heartbeat, saude e auditoria privada |
-| Cofre de Identidade | 5 | Identidades, chaves, rotacao e seguranca avancada |
+| Cofre de Identidade | 5 | Identidades, chaves, rotacao, revogacao, assinatura bidirecional e seguranca avancada |
 
 ## Limites de responsabilidade
 
 - O cliente mantem os motores de dominio proprios de cada aplicativo.
 - O Alpha Core valida e coordena requisicoes, eventos e sincronizacao.
-- O Delta Sync armazena alteracoes pequenas e entrega apenas os deltas destinados ao aplicativo solicitante e a conta autenticada.
+- O Delta Sync armazena alteracoes pequenas e entrega apenas os deltas destinados ao aplicativo solicitante e a conta autenticada.\n- O Barramento de Eventos vincula cada entrega ao sujeito autenticado; retirada, confirmacao e falha verificam aplicativo e sujeito.\n- O Cofre de Identidade mantem chaves publicas por aplicativo e instalacao, revogacao de tokens e nonces de uso unico no MongoDB.\n- As assinaturas de requisicao e resposta usam Ed25519, SHA-256 e dominios versionados distintos.\n- A preparacao pos-quantica e arquitetural; ML-DSA-65 nao esta habilitado nem implementado.
 - O Delta Sync isola dados pelo sujeito autenticado; o cursor de sincronizacao e mantido por cada instalacao e conta e so avanca depois da aplicacao bem-sucedida da pagina.
 - O MongoDB Atlas persiste metadados, eventos, deltas e metricas agregadas em lotes com expiracao TTL.
 - A telemetria nao persiste corpos, tokens, assinaturas, IPs ou identificadores de conta; a auditoria de seguranca e agregada por intervalo.
