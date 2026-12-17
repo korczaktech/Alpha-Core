@@ -34,9 +34,7 @@ impl Configuracao {
             .map_err(|erro| format!("BIND_ADDR invalido: {erro}"))?;
 
         let segredo_token = ler_obrigatoria("CHAVE_TOKEN")?;
-        if segredo_token.len() < 32 {
-            return Err("CHAVE_TOKEN precisa ter pelo menos 32 bytes".to_owned());
-        }
+        validar_tamanho_segredo_token(&segredo_token)?;
 
         let emissor_token = ler_variavel("EMISSOR_TOKEN", "korczaktech")?;
         let audiencia_token = ler_variavel("AUDIENCIA_TOKEN", "alpha-core")?;
@@ -132,6 +130,13 @@ impl Configuracao {
     }
 }
 
+fn validar_tamanho_segredo_token(segredo: &str) -> Result<(), String> {
+    if segredo.len() < 32 {
+        return Err("CHAVE_TOKEN precisa ter pelo menos 32 bytes".to_owned());
+    }
+    Ok(())
+}
+
 fn ler_variavel(nome: &str, padrao: &str) -> Result<String, String> {
     match env::var(nome) {
         Ok(valor) => Ok(valor),
@@ -172,8 +177,13 @@ mod testes {
     }
 
     #[test]
-    fn identifica_chave_token_curta() {
-        assert!("curta".len() < 32);
+    fn rejeita_segredo_token_curto() {
+        assert!(validar_tamanho_segredo_token("curta").is_err());
+    }
+
+    #[test]
+    fn aceita_segredo_token_com_tamanho_minimo() {
+        assert!(validar_tamanho_segredo_token("12345678901234567890123456789012").is_ok());
     }
 
     #[test]
