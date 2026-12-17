@@ -66,7 +66,7 @@ pub fn montar_conteudo_assinado(partes: PartesAssinatura<'_>, corpo: &[u8]) -> V
     let resumo_corpo_texto = hex::encode(resumo_corpo);
     let resumo_token_texto = hex::encode(resumo_token);
     format!(
-        "ALPHA-CORE-REQUEST-V1\\n{}\\n{}\\n{}\\n{}\\n{}\\n{}\\n{}\\n{}\\n{}",
+        "ALPHA-CORE-REQUEST-V1\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
         partes.metodo,
         partes.caminho,
         partes.aplicativo,
@@ -89,7 +89,7 @@ pub fn montar_conteudo_resposta_assinada(
 ) -> Vec<u8> {
     let resumo_corpo = Sha256::digest(corpo);
     format!(
-        "ALPHA-CORE-RESPONSE-V1\\n{}\\n{}\\n{}\\n{}\\n{}",
+        "ALPHA-CORE-RESPONSE-V1\n{}\n{}\n{}\n{}\n{}",
         metodo,
         caminho,
         status,
