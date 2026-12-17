@@ -108,7 +108,7 @@ async fn aguardar_encerramento() {
 mod testes {
     use super::*;
     use axum::body::Body;
-    use axum::http::{Request, StatusCode};
+    use axum::http::{HeaderValue, Request, StatusCode};
     use base64::engine::general_purpose::STANDARD;
     use base64::Engine;
     use ed25519_dalek::{Signer, SigningKey};
