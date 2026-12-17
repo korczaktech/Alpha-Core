@@ -94,7 +94,7 @@ mod testes {
     use base64::engine::general_purpose::STANDARD;
     use ed25519_dalek::{Signer, SigningKey};
     use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn configuracao_com_chave(chave: &SigningKey) -> Configuracao {
@@ -121,6 +121,10 @@ mod testes {
             janela_limite_segundos: 60,
             tamanho_maximo_corpo: 65_536,
             tolerancia_assinatura_segundos: 300,
+            aplicativo_administrativo: "alpha-admin".to_owned(),
+            sujeitos_fundadores: HashSet::new(),
+            intervalo_telemetria_segundos: 60,
+            retencao_telemetria_dias: 90,
         }
     }
 
@@ -183,6 +187,7 @@ mod testes {
             expira_em: agora + 120,
             emissor: "korczaktech".to_owned(),
             audiencia: "alpha-core".to_owned(),
+            plano: None,
         };
         let token = encode(&Header::new(Algorithm::HS256), &dados, &EncodingKey::from_secret(&configuracao.segredo_token)).unwrap();
 
