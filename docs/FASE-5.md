@@ -114,6 +114,18 @@ Se MongoDB ou o Cofre de Identidade nao puder validar uma chave, revogacao ou no
 
 Os endpoints privados continuam exigindo simultaneamente aplicativo administrativo, sujeito fundador e permissao especifica. O perfil publico de criptografia nao expoe dados administrativos.
 
+## Recursos e desempenho
+
+- O processo usa o runtime Tokio de uma thread para reduzir consumo fixo de memoria no plano gratuito.
+- Um unico cliente MongoDB e compartilhado pelos cinco modulos.
+- O pool MongoDB tem maximo de 10 conexoes, minimo zero, timeout de conexao e selecao de servidor de 10 segundos e descarte de conexoes ociosas apos 60 segundos.
+- O limitador local possui limite maximo de 20.000 identificadores em memoria e limpeza de janelas expiradas.
+- Nonces sao persistidos por hash no MongoDB, com indice TTL, para evitar crescimento permanente de memoria e replay entre instancias.
+- Corpos de requisicao sao limitados a 1 MiB. Respostas protegidas destinadas a assinatura sao limitadas a 8 MiB.
+- Os testes automatizados verificam concorrencia do limitador e o teto de identificadores. Testes de carga sustentada no Render continuam sendo uma validacao operacional.
+
+Os limites foram escolhidos como configuracao inicial conservadora, nao como garantia de capacidade. O plano Render Free e o cluster MongoDB devem ser medidos sob carga real antes de definir capacidade de producao.
+
 ## Preparacao pos-quantica
 
 O perfil criptografico identifica:
