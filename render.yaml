@@ -31,3 +31,11 @@ services:
         sync: false
       - key: ORIGENS_PERMITIDAS
         value: "[]"
+      - key: APLICATIVO_ADMINISTRATIVO
+        value: alpha-admin
+      - key: SUJEITOS_FUNDADORES
+        sync: false
+      - key: INTERVALO_TELEMETRIA_SEGUNDOS
+        value: "60"
+      - key: RETENCAO_TELEMETRIA_DIAS
+        value: "90"
