@@ -103,7 +103,7 @@ pub fn montar_conteudo_assinado_legado(partes: PartesAssinatura<'_>, corpo: &[u8
     let resumo_corpo = Sha256::digest(corpo);
     let resumo_token = Sha256::digest(partes.token.as_bytes());
     format!(
-        "{}\\n{}\\n{}\\n{}\\n{}\\n{}\\n{}\\n{}\\n{}",
+        "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
         partes.metodo,
         partes.caminho,
         partes.aplicativo,
@@ -294,6 +294,25 @@ mod testes {
         let assinatura = Signature::from_slice(&STANDARD.decode(assinatura_texto).unwrap()).unwrap();
         assert!(chave.verifying_key().verify_strict(&conteudo, &assinatura).is_ok());
         assert!(chave_publica_servidor(&configuracao).is_some());
+    }
+
+    #[test]
+    fn preserva_canonizacao_anterior_durante_migracao() {
+        let partes = PartesAssinatura {
+            metodo: "POST",
+            caminho: "/rota",
+            aplicativo: "acta",
+            versao: "1.0.0",
+            identificador_chave: "instalacao-1",
+            data: "100",
+            nonce: "nonce",
+            token: "token",
+        };
+        let conteudo = montar_conteudo_assinado_legado(partes, b"{}");
+        let token = hex::encode(Sha256::digest(b"token"));
+        let corpo = hex::encode(Sha256::digest(b"{}"));
+        let esperado = format!("POST\\n/rota\\nacta\\n1.0.0\\ninstalacao-1\\n100\\nnonce\\n{token}\\n{corpo}");
+        assert_eq!(conteudo, esperado.as_bytes());
     }
 
     #[test]
