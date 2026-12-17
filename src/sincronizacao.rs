@@ -461,27 +461,55 @@ mod testes_integracao {
         let cursor_um = pagina_um.proximo_cursor.unwrap();
 
         let pagina_dois = servico
-            .consultar("chrona", "conta-1", ConsultaDeltas { cursor: Some(cursor_um), limite: Some(1) })
+            .consultar(
+                "chrona",
+                "conta-1",
+                ConsultaDeltas {
+                    cursor: Some(cursor_um),
+                    limite: Some(1),
+                },
+            )
             .await
             .unwrap();
         assert_eq!(pagina_dois.deltas.len(), 1);
         assert!(pagina_dois.mais_dados);
 
         let pagina_tres = servico
-            .consultar("chrona", "conta-1", ConsultaDeltas { cursor: pagina_dois.proximo_cursor, limite: Some(1) })
+            .consultar(
+                "chrona",
+                "conta-1",
+                ConsultaDeltas {
+                    cursor: pagina_dois.proximo_cursor,
+                    limite: Some(1),
+                },
+            )
             .await
             .unwrap();
         assert_eq!(pagina_tres.deltas.len(), 1);
         assert!(!pagina_tres.mais_dados);
 
         let outra_conta = servico
-            .consultar("chrona", "conta-2", ConsultaDeltas { cursor: None, limite: Some(10) })
+            .consultar(
+                "chrona",
+                "conta-2",
+                ConsultaDeltas {
+                    cursor: None,
+                    limite: Some(10),
+                },
+            )
             .await
             .unwrap();
         assert!(outra_conta.deltas.is_empty());
 
         let outro_aplicativo = servico
-            .consultar("klash", "conta-1", ConsultaDeltas { cursor: None, limite: Some(10) })
+            .consultar(
+                "klash",
+                "conta-1",
+                ConsultaDeltas {
+                    cursor: None,
+                    limite: Some(10),
+                },
+            )
             .await
             .unwrap();
         assert!(outro_aplicativo.deltas.is_empty());
@@ -489,4 +517,3 @@ mod testes_integracao {
         cliente.database(&banco_nome).drop().await.unwrap();
     }
 }
-
