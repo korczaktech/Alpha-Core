@@ -14,7 +14,8 @@ Os aplicativos do K-HUB nao se comunicam diretamente entre si. O Alpha Core cent
 - [ ] Fase 2 — Validacao automatizada e operacional
 - [x] Fase 3 — Implementacao inicial do Delta Sync
 - [ ] Fase 3 — Validacao automatizada e operacional
-- [ ] Fase 4 — Telemetria e Governanca Privada
+- [x] Fase 4 — Implementacao inicial da Telemetria e Governanca Privada
+- [ ] Fase 4 — Validacao automatizada e operacional
 - [ ] Fase 5 — Identidade, Seguranca Avancada e Consolidacao
 
 ## Tecnologias
@@ -59,6 +60,10 @@ Os valores do arquivo de exemplo sao ilustrativos e precisam ser substituidos an
 | POST | /api/v1/sincronizacao/inscricoes | Registra os recursos acompanhados |
 | POST | /api/v1/sincronizacao/deltas | Publica uma alteracao incremental |
 | POST | /api/v1/sincronizacao/consultar | Consulta alteracoes posteriores ao cursor |
+| POST | /api/v1/telemetria/heartbeat | Registra atividade do aplicativo autenticado |
+| POST | /api/v1/privado/telemetria/resumo | Consulta metricas agregadas (fundador) |
+| POST | /api/v1/privado/telemetria/saude | Consulta saude do servico e aplicativos (fundador) |
+| POST | /api/v1/privado/telemetria/auditoria | Consulta auditoria agregada (fundador) |
 
 ## Seguranca
 
@@ -84,3 +89,4 @@ Cada instalacao deve usar sua propria chave privada protegida pelo sistema opera
 - docs/FASE-1.md
 - docs/FASE-2.md
 - docs/FASE-3.md
+- docs/FASE-4.md
