@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use ed25519_dalek::{Signature, VerifyingKey};
@@ -16,6 +14,7 @@ use crate::configuracao::Configuracao;
 pub struct ServicoIdentidades {
     chaves: Collection<DocumentoChave>,
     revogacoes: Collection<DocumentoRevogacao>,
+    nonces: Collection<DocumentoNonce>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -29,6 +28,13 @@ struct DocumentoChave {
     criada_em: DateTime,
     revogada_em: Option<DateTime>,
     motivo_revogacao: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct DocumentoNonce {
+    #[serde(rename = "_id")]
+    id: String,
+    expira_em_data: DateTime,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -76,6 +82,7 @@ impl ServicoIdentidades {
         let banco = cliente.database(&configuracao.mongodb_banco);
         let chaves = banco.collection::<DocumentoChave>("identidades_chaves");
         let revogacoes = banco.collection::<DocumentoRevogacao>("identidades_tokens_revogados");
+        let nonces = banco.collection::<DocumentoNonce>("identidades_nonces");
 
         let indice_chaves = IndexModel::builder()
             .keys(doc! { "aplicativo": 1, "identificador": 1 })
@@ -86,6 +93,15 @@ impl ServicoIdentidades {
             .await
             .map_err(|erro| format!("Falha ao preparar indice de chaves de identidade: {erro}"))?;
 
+        let indice_nonces = IndexModel::builder()
+            .keys(doc! { "expira_em_data": 1 })
+            .options(IndexOptions::builder().name("identidade_nonce_ttl".to_owned()).expire_after(std::time::Duration::ZERO).build())
+            .build();
+        nonces
+            .create_index(indice_nonces)
+            .await
+            .map_err(|erro| format!("Falha ao preparar expiracao de nonces: {erro}"))?;
+
         let indice_revogacoes = IndexModel::builder()
             .keys(doc! { "expira_em_data": 1 })
             .options(IndexOptions::builder().name("identidade_token_ttl".to_owned()).expire_after(std::time::Duration::ZERO).build())
@@ -95,7 +111,7 @@ impl ServicoIdentidades {
             .await
             .map_err(|erro| format!("Falha ao preparar expiracao de tokens revogados: {erro}"))?;
 
-        let servico = Self { chaves, revogacoes };
+        let servico = Self { chaves, revogacoes, nonces };
         servico.carregar_chaves_iniciais(configuracao).await?;
         Ok(servico)
     }
@@ -225,6 +241,27 @@ impl ServicoIdentidades {
             });
         }
         Ok(chaves)
+    }
+
+    pub async fn registrar_nonce(
+        &self,
+        aplicativo: &str,
+        identificador_chave: &str,
+        nonce: &str,
+        validade: std::time::Duration,
+    ) -> Result<bool, String> {
+        let agora = DateTime::now().timestamp_millis() / 1000;
+        let expira_em = agora.saturating_add(validade.as_secs().min(i64::MAX as u64) as i64);
+        let id = hex::encode(Sha256::digest(format!("{aplicativo}:{identificador_chave}:{nonce}").as_bytes()));
+        let documento = DocumentoNonce {
+            id,
+            expira_em_data: DateTime::from_millis(expira_em.saturating_mul(1000)),
+        };
+        match self.nonces.insert_one(documento).await {
+            Ok(_) => Ok(true),
+            Err(erro) if erro.to_string().contains("E11000") => Ok(false),
+            Err(_) => Err("Falha ao registrar nonce distribuido".to_owned()),
+        }
     }
 
     pub async fn revogar_token(&self, revogacao: RevogacaoToken) -> Result<(), String> {
