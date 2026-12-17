@@ -23,6 +23,7 @@ struct DocumentoEvento {
     id: String,
     id_evento: String,
     origem: String,
+    sujeito: String,
     destino: String,
     tipo: String,
     dados: Value,
@@ -92,16 +93,17 @@ impl ServicoEventos {
         let inscricoes = banco.collection::<DocumentoInscricao>("inscricoes_eventos");
 
         let indice_idempotencia = IndexModel::builder()
-            .keys(doc! { "origem": 1, "destino": 1, "idempotencia": 1 })
-            .options(IndexOptions::builder().unique(true).name("evento_idempotencia".to_owned()).build())
+            .keys(doc! { "sujeito": 1, "origem": 1, "destino": 1, "idempotencia": 1 })
+            .options(IndexOptions::builder().unique(true).name("evento_idempotencia_conta".to_owned()).build())
             .build();
+        let _ = eventos.drop_index("evento_idempotencia").await;
         eventos
             .create_index(indice_idempotencia)
             .await
             .map_err(|erro| format!("Falha ao preparar indice de idempotencia: {erro}"))?;
 
         let indice_fila = IndexModel::builder()
-            .keys(doc! { "destino": 1, "estado": 1, "disponivel_em": 1, "criado_em": 1 })
+            .keys(doc! { "sujeito": 1, "destino": 1, "estado": 1, "disponivel_em": 1, "criado_em": 1 })
             .options(IndexOptions::builder().name("fila_eventos".to_owned()).build())
             .build();
         eventos
@@ -172,7 +174,7 @@ impl ServicoEventos {
         Ok(total)
     }
 
-    pub async fn publicar(&self, origem: &str, novo: NovoEvento) -> Result<ResultadoPublicacao, String> {
+    pub async fn publicar(&self, origem: &str, sujeito: &str, novo: NovoEvento) -> Result<ResultadoPublicacao, String> {
         validar_tipo(&novo.tipo)?;
         if novo.chave_idempotencia.trim().is_empty() || novo.chave_idempotencia.len() > 128 {
             return Err("A chave de idempotencia precisa ter entre 1 e 128 caracteres".to_owned());
@@ -215,6 +217,7 @@ impl ServicoEventos {
                 id: Uuid::new_v4().to_string(),
                 id_evento: id_evento.clone(),
                 origem: origem.to_owned(),
+                sujeito: sujeito.to_owned(),
                 destino,
                 tipo: novo.tipo.clone(),
                 dados: novo.dados.clone(),
@@ -247,13 +250,14 @@ impl ServicoEventos {
         })
     }
 
-    pub async fn receber(&self, aplicativo: &str, limite: i64) -> Result<Vec<EventoRecebido>, String> {
+    pub async fn receber(&self, aplicativo: &str, sujeito: &str, limite: i64) -> Result<Vec<EventoRecebido>, String> {
         let quantidade = limite.clamp(1, 50);
         let agora = agora();
 
         self.eventos
             .update_many(
                 doc! {
+                    "sujeito": sujeito,
                     "estado": "em_entrega",
                     "tentativas": { "$gte": 8 },
                     "disponivel_em": { "$lte": agora }
@@ -269,6 +273,7 @@ impl ServicoEventos {
                 .eventos
                 .find_one_and_update(
                     doc! {
+                        "sujeito": sujeito,
                         "destino": aplicativo,
                         "estado": { "$in": ["pendente", "em_entrega"] },
                         "tentativas": { "$lt": 8 },
@@ -307,12 +312,13 @@ impl ServicoEventos {
         Ok(recebidos)
     }
 
-    pub async fn confirmar(&self, aplicativo: &str, id: &str) -> Result<bool, String> {
+    pub async fn confirmar(&self, aplicativo: &str, sujeito: &str, id: &str) -> Result<bool, String> {
         let resultado = self
             .eventos
             .update_one(
                 doc! {
                     "_id": id,
+                    "sujeito": sujeito,
                     "destino": aplicativo,
                     "estado": "em_entrega"
                 },
@@ -328,11 +334,12 @@ impl ServicoEventos {
         Ok(resultado.modified_count == 1)
     }
 
-    pub async fn falhar(&self, aplicativo: &str, id: &str) -> Result<bool, String> {
+    pub async fn falhar(&self, aplicativo: &str, sujeito: &str, id: &str) -> Result<bool, String> {
         let evento = self
             .eventos
             .find_one(doc! {
                 "_id": id,
+                "sujeito": sujeito,
                 "destino": aplicativo,
                 "estado": "em_entrega"
             })
@@ -350,6 +357,7 @@ impl ServicoEventos {
             .update_one(
                 doc! {
                     "_id": id,
+                    "sujeito": sujeito,
                     "destino": aplicativo,
                     "estado": "em_entrega"
                 },
