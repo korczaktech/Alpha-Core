@@ -100,8 +100,7 @@ impl Configuracao {
             return Err("APLICATIVO_ADMINISTRATIVO nao pode ficar vazio".to_owned());
         }
         let sujeitos_texto = ler_variavel("SUJEITOS_FUNDADORES", "[]")?;
-        let sujeitos_lista: Vec<String> = serde_json::from_str(&sujeitos_texto)
-            .map_err(|erro| format!("SUJEITOS_FUNDADORES invalido: {erro}"))?;
+        let sujeitos_lista: Vec<String> = serde_json::from_str(&sujeitos_texto).map_err(|erro| format!("SUJEITOS_FUNDADORES invalido: {erro}"))?;
         if sujeitos_lista.iter().any(|sujeito| sujeito.trim().is_empty()) {
             return Err("SUJEITOS_FUNDADORES nao pode conter identificadores vazios".to_owned());
         }
