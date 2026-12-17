@@ -23,8 +23,11 @@ pub async fn executar() -> Result<(), String> {
     tracing_subscriber::fmt().with_env_filter(nivel_log).with_target(false).compact().init();
 
     let endereco = configuracao.endereco;
-    let eventos = ServicoEventos::conectar(&configuracao).await?;
-    let sincronizacao = ServicoSincronizacao::conectar(&configuracao).await?;
+    let cliente = mongodb::Client::with_uri_str(&configuracao.mongodb_uri)
+        .await
+        .map_err(|erro| format!("Falha ao conectar ao MongoDB: {erro}"))?;
+    let eventos = ServicoEventos::conectar(&cliente, &configuracao).await?;
+    let sincronizacao = ServicoSincronizacao::conectar(&cliente, &configuracao).await?;
     let aplicacao = construir_aplicacao_com_servicos(configuracao, Some(eventos), Some(sincronizacao));
 
     let ouvinte = tokio::net::TcpListener::bind(endereco)
