@@ -36,12 +36,9 @@ struct DocumentoEvento {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct DocumentoInscricao {
-    #[serde(rename = "_id")]
-    id: String,
     aplicativo: String,
     tipo: String,
     ativo: bool,
-    criado_em: i64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -73,6 +70,7 @@ pub struct ResultadoPublicacao {
 #[derive(Debug, Serialize)]
 pub struct EventoRecebido {
     pub id: String,
+    pub id_evento: String,
     pub origem: String,
     pub tipo: String,
     pub dados: Value,
@@ -266,8 +264,10 @@ impl ServicoEventos {
                 break;
             };
 
+            let _ = evento.expira_em_data;
             recebidos.push(EventoRecebido {
                 id: evento.id,
+                id_evento: evento.id_evento,
                 origem: evento.origem,
                 tipo: evento.tipo,
                 dados: evento.dados,
