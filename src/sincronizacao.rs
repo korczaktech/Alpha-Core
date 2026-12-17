@@ -98,10 +98,7 @@ pub struct ResultadoPublicacaoDelta {
 }
 
 impl ServicoSincronizacao {
-    pub async fn conectar(configuracao: &Configuracao) -> Result<Arc<Self>, String> {
-        let cliente = Client::with_uri_str(&configuracao.mongodb_uri)
-            .await
-            .map_err(|erro| format!("Falha ao conectar ao MongoDB para Delta Sync: {erro}"))?;
+    pub async fn conectar(cliente: &Client, configuracao: &Configuracao) -> Result<Arc<Self>, String> {
         let banco = cliente.database(&configuracao.mongodb_banco);
         let deltas = banco.collection::<DocumentoDelta>("deltas");
         let inscricoes = banco.collection::<DocumentoInscricao>("inscricoes_sincronizacao");
