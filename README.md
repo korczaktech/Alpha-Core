@@ -75,7 +75,9 @@ Os valores do arquivo de exemplo sao ilustrativos e precisam ser substituidos an
 - Limites independentes sao aplicados por IP e conta.
 - O corpo da requisicao possui tamanho maximo configuravel.
 - CORS usa lista explicita de origens.
-- A rota de saude nao disponibiliza dados administrativos.
+- A rota publica de saude nao disponibiliza dados administrativos.
+- Telemetria e auditoria sao agregadas em memoria e persistidas em lotes; sujeitos, corpos, tokens, assinaturas e IPs nao sao persistidos por esse modulo.
+- Os endpoints privados exigem aplicativo administrativo, sujeito fundador cadastrado e permissao especifica.
 - Eventos e deltas sao persistidos no MongoDB Atlas e possuem indices de idempotencia e expiracao.
 - Os aplicativos recebem somente eventos e deltas destinados a eles.
 
