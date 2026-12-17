@@ -31,6 +31,8 @@ services:
         sync: false
       - key: ORIGENS_PERMITIDAS
         value: "[]"
+      - key: ACEITAR_ASSINATURA_LEGADA
+        value: "true"
       - key: IDENTIFICADOR_CHAVE_SERVIDOR
         value: alpha-core-01
       - key: CHAVE_PRIVADA_SERVIDOR
