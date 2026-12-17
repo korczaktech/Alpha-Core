@@ -29,7 +29,7 @@ pub async fn executar() -> Result<(), String> {
     let cliente = mongodb::Client::with_uri_str(&configuracao.mongodb_uri)
         .await
         .map_err(|erro| format!("Falha ao conectar ao MongoDB: {erro}"))?;
-    let eventos = ServicoEventos::conectar(&cliente, &configuracao).await?;
+    let eventos = ServicoEventos::conectar(&cliente, &configuracao.mongodb_banco).await?;
     let sincronizacao = ServicoSincronizacao::conectar(&cliente, &configuracao.mongodb_banco).await?;
     let identidades = ServicoIdentidades::conectar(&cliente, &configuracao).await?;
     let telemetria = ServicoTelemetria::conectar(
