@@ -101,6 +101,14 @@ Quando mais_dados for true, o cliente deve consultar a proxima pagina usando pro
 | 429 | Limite de requisicoes atingido |
 | 503 | Servico ou banco indisponivel |
 
+## Teste de integracao no MongoDB
+
+O repositorio inclui um teste de integracao ignorado por padrao para evitar acesso acidental a bancos reais. Execute-o somente com uma URI de banco descartavel:
+
+    MONGODB_URI_TESTE="mongodb+srv://..." cargo test --lib sincronizacao::testes_integracao::sincronizacao_isola_contas_e_pagina_deltas -- --ignored
+
+O teste cria um banco temporario com nome aleatorio, valida inscricao, idempotencia, paginacao e isolamento por conta/aplicativo e remove o banco ao terminar. A URI deve apontar para um cluster de testes com permissao para criar e excluir bancos. Nunca use o banco de producao.
+
 ## Criterios de aceite
 
 - Conexao com MongoDB Atlas usando o cliente compartilhado com a Fase 2.
