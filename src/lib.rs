@@ -1,4 +1,5 @@
 pub mod configuracao;
+pub mod eventos;
 pub mod gateway;
 pub mod limites;
 pub mod modelos;
