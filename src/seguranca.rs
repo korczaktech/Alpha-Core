@@ -60,11 +60,14 @@ pub fn montar_conteudo_assinado(
     caminho: &str,
     data: &str,
     nonce: &str,
+    token: &str,
     corpo: &[u8],
 ) -> Vec<u8> {
     let resumo_corpo = Sha256::digest(corpo);
-    let resumo_texto = hex::encode(resumo_corpo);
-    format!("{metodo}\n{caminho}\n{data}\n{nonce}\n{resumo_texto}").into_bytes()
+    let resumo_token = Sha256::digest(token.as_bytes());
+    let resumo_corpo_texto = hex::encode(resumo_corpo);
+    let resumo_token_texto = hex::encode(resumo_token);
+    format!("{metodo}\n{caminho}\n{data}\n{nonce}\n{resumo_token_texto}\n{resumo_corpo_texto}").into_bytes()
 }
 
 pub fn data_dentro_da_validade(data: i64, agora: i64, tolerancia: u64) -> bool {
@@ -110,7 +113,7 @@ mod testes {
     fn valida_assinatura_ed25519() {
         let chave = SigningKey::from_bytes(&[7_u8; 32]);
         let configuracao = configuracao_com_chave(&chave);
-        let conteudo = montar_conteudo_assinado("POST", "/api/v1/gateway/verificar", "100", "nonce-1", b"{}");
+        let conteudo = montar_conteudo_assinado("POST", "/api/v1/gateway/verificar", "100", "nonce-1", "token-teste", b"{}");
         let assinatura = chave.sign(&conteudo);
         let assinatura_texto = STANDARD.encode(assinatura.to_bytes());
 
@@ -156,8 +159,8 @@ mod testes {
 
     #[test]
     fn conteudo_assinado_muda_com_o_corpo() {
-        let primeiro = montar_conteudo_assinado("POST", "/rota", "100", "nonce", b"um");
-        let segundo = montar_conteudo_assinado("POST", "/rota", "100", "nonce", b"dois");
+        let primeiro = montar_conteudo_assinado("POST", "/rota", "100", "nonce", "token", b"um");
+        let segundo = montar_conteudo_assinado("POST", "/rota", "100", "nonce", "token", b"dois");
 
         assert_ne!(primeiro, segundo);
     }
