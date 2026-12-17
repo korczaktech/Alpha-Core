@@ -25,8 +25,8 @@
 
 - O cliente mantem os motores de dominio proprios de cada aplicativo.
 - O Alpha Core valida e coordena requisicoes, eventos e sincronizacao.
-- O Delta Sync armazena alteracoes pequenas e entrega apenas os deltas destinados ao aplicativo solicitante.
-- O cursor de sincronizacao e mantido por cada instalacao do cliente e so avanca depois da aplicacao bem-sucedida da pagina.
+- O Delta Sync armazena alteracoes pequenas e entrega apenas os deltas destinados ao aplicativo solicitante e a conta autenticada.
+- O Delta Sync isola dados pelo sujeito autenticado; o cursor de sincronizacao e mantido por cada instalacao e conta e so avanca depois da aplicacao bem-sucedida da pagina.
 - O MongoDB Atlas persiste metadados, eventos, deltas e metricas agregadas.
 - O aplicativo Android administrativo consome endpoints privados autenticados.
 - O website temporario e uma ferramenta de teste, nao um painel publico de telemetria.
