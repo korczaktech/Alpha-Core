@@ -18,7 +18,7 @@ use crate::identidades::ServicoIdentidades;
 use crate::limites::{Limitador, ProtetorRepeticao};
 use crate::modelos::{IdentidadeAutenticada, RespostaErro};
 use crate::seguranca::{
-    PartesAssinatura, assinar_resposta, data_dentro_da_validade, montar_conteudo_assinado, validade_nonce, validar_assinatura, validar_token,
+    PartesAssinatura, assinar_resposta, data_dentro_da_validade, montar_conteudo_assinado, montar_conteudo_assinado_legado, validade_nonce, validar_assinatura, validar_token,
 };
 use crate::sincronizacao::ServicoSincronizacao;
 use crate::telemetria::ServicoTelemetria;
@@ -384,19 +384,37 @@ async fn validar_requisicao_interna(State(estado): State<EstadoAplicacao>, requi
 
     let caminho = partes.uri.path_and_query().map(|valor| valor.as_str()).unwrap_or(partes.uri.path());
 
-    let conteudo_assinado = montar_conteudo_assinado(
-        PartesAssinatura {
-            metodo: partes.method.as_str(),
-            caminho,
-            aplicativo: &aplicativo,
-            versao: &versao,
-            identificador_chave: &identificador_chave,
-            data: &data_texto,
-            nonce: &nonce,
-            token: &token,
-        },
-        &bytes_corpo,
-    );
+    let partes_assinatura = PartesAssinatura {
+        metodo: partes.method.as_str(),
+        caminho,
+        aplicativo: &aplicativo,
+        versao: &versao,
+        identificador_chave: &identificador_chave,
+        data: &data_texto,
+        nonce: &nonce,
+        token: &token,
+    };
+    let versao_assinatura = ler_cabecalho(&partes.headers, "x-versao-assinatura").unwrap_or_else(|| "0".to_owned());
+    let conteudo_assinado = match versao_assinatura.as_str() {
+        "1" => montar_conteudo_assinado(partes_assinatura, &bytes_corpo),
+        "0" if estado.configuracao.aceitar_assinatura_legada => {
+            montar_conteudo_assinado_legado(partes_assinatura, &bytes_corpo)
+        }
+        "0" => {
+            return resposta_erro(
+                StatusCode::UPGRADE_REQUIRED,
+                "assinatura_legada_bloqueada",
+                "Atualize o cliente para o protocolo de assinatura versao 1",
+            );
+        }
+        _ => {
+            return resposta_erro(
+                StatusCode::UPGRADE_REQUIRED,
+                "versao_assinatura_incompativel",
+                "A versao do protocolo de assinatura nao e aceita",
+            );
+        }
+    };
 
     let assinatura_valida = if let Some(identidades) = &estado.identidades {
         identidades
