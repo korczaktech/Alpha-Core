@@ -1,9 +1,9 @@
 use std::time::Duration;
 
-use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use ed25519_dalek::Signature;
-use jsonwebtoken::{decode, Algorithm, DecodingKey, Validation};
+use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode};
 use sha2::{Digest, Sha256};
 
 use crate::configuracao::Configuracao;
@@ -16,12 +16,8 @@ pub fn validar_token(token: &str, configuracao: &Configuracao) -> Result<DadosTo
     validacao.validate_exp = true;
     validacao.leeway = 0;
 
-    let dados = decode::<DadosToken>(
-        token,
-        &DecodingKey::from_secret(&configuracao.segredo_token),
-        &validacao,
-    )
-    .map_err(|_| "Token ausente, invalido ou expirado".to_owned())?;
+    let dados = decode::<DadosToken>(token, &DecodingKey::from_secret(&configuracao.segredo_token), &validacao)
+        .map_err(|_| "Token ausente, invalido ou expirado".to_owned())?;
 
     if dados.claims.sujeito.trim().is_empty() || dados.claims.aplicativo.trim().is_empty() {
         return Err("Token sem identidade valida".to_owned());
@@ -43,12 +39,9 @@ pub fn validar_assinatura(
         .and_then(|chaves| chaves.get(identificador_chave))
         .ok_or_else(|| "Chave publica nao cadastrada".to_owned())?;
 
-    let bytes_assinatura = STANDARD
-        .decode(assinatura_texto)
-        .map_err(|_| "Assinatura em formato invalido".to_owned())?;
+    let bytes_assinatura = STANDARD.decode(assinatura_texto).map_err(|_| "Assinatura em formato invalido".to_owned())?;
 
-    let assinatura = Signature::from_slice(&bytes_assinatura)
-        .map_err(|_| "Assinatura com tamanho invalido".to_owned())?;
+    let assinatura = Signature::from_slice(&bytes_assinatura).map_err(|_| "Assinatura com tamanho invalido".to_owned())?;
 
     chave
         .verify_strict(conteudo_assinado, &assinatura)
@@ -70,10 +63,7 @@ pub fn montar_conteudo_assinado(
     let resumo_token = Sha256::digest(token.as_bytes());
     let resumo_corpo_texto = hex::encode(resumo_corpo);
     let resumo_token_texto = hex::encode(resumo_token);
-    format!(
-        "{metodo}\n{caminho}\n{aplicativo}\n{versao}\n{identificador_chave}\n{data}\n{nonce}\n{resumo_token_texto}\n{resumo_corpo_texto}"
-    )
-    .into_bytes()
+    format!("{metodo}\n{caminho}\n{aplicativo}\n{versao}\n{identificador_chave}\n{data}\n{nonce}\n{resumo_token_texto}\n{resumo_corpo_texto}").into_bytes()
 }
 
 pub fn data_dentro_da_validade(data: i64, agora: i64, tolerancia: u64) -> bool {
@@ -89,7 +79,7 @@ mod testes {
     use super::*;
     use base64::engine::general_purpose::STANDARD;
     use ed25519_dalek::{Signer, SigningKey};
-    use jsonwebtoken::{encode, Algorithm, EncodingKey, Header};
+    use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
     use std::collections::HashMap;
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -124,18 +114,21 @@ mod testes {
     fn valida_assinatura_ed25519() {
         let chave = SigningKey::from_bytes(&[7_u8; 32]);
         let configuracao = configuracao_com_chave(&chave);
-        let conteudo = montar_conteudo_assinado("POST", "/api/v1/gateway/verificar", "acta", "1.0.0", "instalacao-1", "100", "nonce-1", "token-teste", b"{}");
+        let conteudo = montar_conteudo_assinado(
+            "POST",
+            "/api/v1/gateway/verificar",
+            "acta",
+            "1.0.0",
+            "instalacao-1",
+            "100",
+            "nonce-1",
+            "token-teste",
+            b"{}",
+        );
         let assinatura = chave.sign(&conteudo);
         let assinatura_texto = STANDARD.encode(assinatura.to_bytes());
 
-        assert!(validar_assinatura(
-            &configuracao,
-            "acta",
-            "instalacao-1",
-            &assinatura_texto,
-            &conteudo
-        )
-        .is_ok());
+        assert!(validar_assinatura(&configuracao, "acta", "instalacao-1", &assinatura_texto, &conteudo).is_ok());
     }
 
     #[test]
@@ -144,14 +137,7 @@ mod testes {
         let configuracao = configuracao_com_chave(&chave);
         let assinatura = STANDARD.encode([0_u8; 64]);
 
-        assert!(validar_assinatura(
-            &configuracao,
-            "acta",
-            "instalacao-1",
-            &assinatura,
-            b"conteudo"
-        )
-        .is_err());
+        assert!(validar_assinatura(&configuracao, "acta", "instalacao-1", &assinatura, b"conteudo").is_err());
     }
 
     #[test]
@@ -182,12 +168,7 @@ mod testes {
             emissor: "korczaktech".to_owned(),
             audiencia: "alpha-core".to_owned(),
         };
-        let token = encode(
-            &Header::new(Algorithm::HS256),
-            &dados,
-            &EncodingKey::from_secret(&configuracao.segredo_token),
-        )
-        .unwrap();
+        let token = encode(&Header::new(Algorithm::HS256), &dados, &EncodingKey::from_secret(&configuracao.segredo_token)).unwrap();
 
         assert!(validar_token(&token, &configuracao).is_ok());
     }
@@ -206,12 +187,7 @@ mod testes {
             emissor: "korczaktech".to_owned(),
             audiencia: "alpha-core".to_owned(),
         };
-        let token = encode(
-            &Header::new(Algorithm::HS256),
-            &dados,
-            &EncodingKey::from_secret(&configuracao.segredo_token),
-        )
-        .unwrap();
+        let token = encode(&Header::new(Algorithm::HS256), &dados, &EncodingKey::from_secret(&configuracao.segredo_token)).unwrap();
 
         assert!(validar_token(&token, &configuracao).is_err());
     }
