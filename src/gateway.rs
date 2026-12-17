@@ -14,10 +14,10 @@ use axum::response::{IntoResponse, Response};
 
 use crate::configuracao::Configuracao;
 use crate::eventos::ServicoEventos;
-use crate::sincronizacao::ServicoSincronizacao;
 use crate::limites::{Limitador, ProtetorRepeticao};
 use crate::modelos::{IdentidadeAutenticada, RespostaErro};
 use crate::seguranca::{PartesAssinatura, data_dentro_da_validade, montar_conteudo_assinado, validade_nonce, validar_assinatura, validar_token};
+use crate::sincronizacao::ServicoSincronizacao;
 
 #[derive(Clone)]
 pub struct EstadoAplicacao {
