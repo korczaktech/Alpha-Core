@@ -4,7 +4,6 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.85"
 description = "Núcleo central de comunicação, sincronização e governança do K-HUB."
-license = "UNLICENSED"
 publish = false
 
 [lib]
