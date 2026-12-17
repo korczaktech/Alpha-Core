@@ -97,6 +97,7 @@ mod testes {
         Configuracao {
             endereco: "127.0.0.1:8080".parse().unwrap(),
             nivel_log: "info".to_owned(),
+            confiar_ip_encaminhado: false,
             segredo_token: b"segredo-de-teste-com-mais-de-32-bytes".to_vec(),
             emissor_token: "korczaktech".to_owned(),
             audiencia_token: "alpha-core".to_owned(),
@@ -167,6 +168,7 @@ mod testes {
         let dados = DadosToken {
             sujeito: "conta-teste".to_owned(),
             aplicativo: "acta".to_owned(),
+            identificador_chave: "instalacao-1".to_owned(),
             permissoes: vec!["gateway:acessar".to_owned()],
             expira_em: agora + 120,
             emissor: "korczaktech".to_owned(),
