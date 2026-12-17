@@ -1,0 +1,850 @@
+use std::net::SocketAddr;
+use std::time::Duration;
+
+use axum::extract::{Extension, Path, State};
+use axum::http::{HeaderName, Method, StatusCode, header::AUTHORIZATION};
+use axum::middleware;
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use serde::{Deserialize, Serialize};
+use tower_http::cors::{AllowOrigin, CorsLayer};
+use tower_http::trace::TraceLayer;
+use tracing_subscriber::EnvFilter;
+
+use crate::configuracao::Configuracao;
+use crate::eventos::{EventoRecebido, LimiteConsulta, NovaInscricao, NovoEvento, ResultadoOperacao, ResultadoPublicacao, ServicoEventos};
+use crate::gateway::{EstadoAplicacao, validar_requisicao};
+use crate::identidades::{NovaChavePublica, RevogacaoChave, RevogacaoToken, ServicoIdentidades};
+use crate::modelos::{IdentidadeAutenticada, RespostaErro, RespostaGateway, RespostaSaude};
+use crate::sincronizacao::{ConsultaDeltas, NovaInscricaoSincronizacao, NovoDelta, ResultadoConsultaDeltas, ResultadoPublicacaoDelta, ServicoSincronizacao};
+use crate::telemetria::{RegistroAuditoriaAgregada, ResumoTelemetria, SaudePrivada, ServicoTelemetria};
+use crate::{NOME_SERVICO, VERSAO_SERVICO};
+use mongodb::options::ClientOptions;
+
+pub async fn executar() -> Result<(), String> {
+    let configuracao = Configuracao::carregar()?;
+    let nivel_log = EnvFilter::try_new(&configuracao.nivel_log).unwrap_or_else(|_| EnvFilter::new("info"));
+
+    tracing_subscriber::fmt().with_env_filter(nivel_log).with_target(false).compact().init();
+
+    let endereco = configuracao.endereco;
+    let mut opcoes_mongodb = ClientOptions::parse(&configuracao.mongodb_uri)
+        .await
+        .map_err(|erro| format!("URI do MongoDB invalida: {erro}"))?;
+    opcoes_mongodb.max_pool_size = Some(10);
+    opcoes_mongodb.min_pool_size = Some(0);
+    opcoes_mongodb.connect_timeout = Some(Duration::from_secs(10));
+    opcoes_mongodb.server_selection_timeout = Some(Duration::from_secs(10));
+    opcoes_mongodb.max_idle_time = Some(Duration::from_secs(60));
+    let cliente = mongodb::Client::with_options(opcoes_mongodb).map_err(|erro| format!("Falha ao configurar cliente MongoDB: {erro}"))?;
+    let eventos = ServicoEventos::conectar(&cliente, &configuracao.mongodb_banco).await?;
+    let sincronizacao = ServicoSincronizacao::conectar(&cliente, &configuracao.mongodb_banco).await?;
+    let identidades = ServicoIdentidades::conectar(&cliente, &configuracao).await?;
+    let telemetria = ServicoTelemetria::conectar(
+        &cliente,
+        &configuracao.mongodb_banco,
+        configuracao.intervalo_telemetria_segundos,
+        configuracao.retencao_telemetria_dias,
+    )
+    .await?;
+    let coletor = telemetria.clone();
+    tokio::spawn(async move { coletor.executar().await });
+    let aplicacao = construir_aplicacao_com_servicos(
+        configuracao,
+        Some(eventos),
+        Some(sincronizacao),
+        Some(telemetria),
+        Some(std::sync::Arc::new(identidades)),
+    );
+
+    let ouvinte = tokio::net::TcpListener::bind(endereco)
+        .await
+        .map_err(|erro| format!("Nao foi possivel abrir {endereco}: {erro}"))?;
+
+    tracing::info!(endereco = %endereco, "Alpha Core iniciado");
+
+    axum::serve(ouvinte, aplicacao.into_make_service_with_connect_info::<SocketAddr>())
+        .with_graceful_shutdown(aguardar_encerramento())
+        .await
+        .map_err(|erro| format!("Falha no servidor HTTP: {erro}"))
+}
+
+#[cfg(test)]
+fn construir_aplicacao(configuracao: Configuracao) -> Router {
+    construir_aplicacao_com_servicos(configuracao, None, None, None, None)
+}
+
+fn construir_aplicacao_com_servicos(
+    configuracao: Configuracao,
+    eventos: Option<std::sync::Arc<ServicoEventos>>,
+    sincronizacao: Option<std::sync::Arc<ServicoSincronizacao>>,
+    telemetria: Option<std::sync::Arc<ServicoTelemetria>>,
+    identidades: Option<std::sync::Arc<ServicoIdentidades>>,
+) -> Router {
+    let tamanho_maximo = configuracao.tamanho_maximo_corpo;
+    let origens = configuracao.origens_permitidas.clone();
+    let mut estado = match eventos {
+        Some(eventos) => EstadoAplicacao::novo(configuracao).com_eventos(eventos),
+        None => EstadoAplicacao::novo(configuracao),
+    };
+    if let Some(sincronizacao) = sincronizacao {
+        estado = estado.com_sincronizacao(sincronizacao);
+    }
+    if let Some(telemetria) = telemetria {
+        estado = estado.com_telemetria(telemetria);
+    }
+    if let Some(identidades) = identidades {
+        estado = estado.com_identidades(identidades);
+    }
+
+    let estado_publico = estado.clone();
+    let rotas_protegidas = Router::new()
+        .route("/api/v1/gateway/verificar", post(verificar_acesso))
+        .route("/api/v1/eventos/inscricoes", post(inscrever_eventos))
+        .route("/api/v1/eventos", post(publicar_evento))
+        .route("/api/v1/eventos/receber", post(receber_eventos))
+        .route("/api/v1/eventos/{id}/confirmar", post(confirmar_evento))
+        .route("/api/v1/eventos/{id}/falhar", post(registrar_falha_evento))
+        .route("/api/v1/sincronizacao/inscricoes", post(inscrever_sincronizacao))
+        .route("/api/v1/sincronizacao/deltas", post(publicar_delta))
+        .route("/api/v1/sincronizacao/consultar", post(consultar_deltas))
+        .route("/api/v1/telemetria/heartbeat", post(registrar_heartbeat))
+        .route("/api/v1/privado/telemetria/resumo", post(consultar_telemetria))
+        .route("/api/v1/privado/telemetria/saude", post(consultar_saude_privada))
+        .route("/api/v1/privado/telemetria/auditoria", post(consultar_auditoria))
+        .route("/api/v1/privado/identidades/chaves/registrar", post(registrar_chave_identidade))
+        .route("/api/v1/privado/identidades/chaves/revogar", post(revogar_chave_identidade))
+        .route("/api/v1/privado/identidades/chaves/consultar", post(consultar_chaves_identidade))
+        .route("/api/v1/privado/identidades/tokens/revogar", post(revogar_token_identidade))
+        .route_layer(middleware::from_fn_with_state(estado.clone(), validar_requisicao))
+        .with_state(estado);
+
+    let cors = CorsLayer::new()
+        .allow_origin(AllowOrigin::list(origens))
+        .allow_methods([Method::GET, Method::POST, Method::OPTIONS])
+        .allow_headers([
+            AUTHORIZATION,
+            HeaderName::from_static("content-type"),
+            HeaderName::from_static("x-aplicativo"),
+            HeaderName::from_static("x-versao-aplicativo"),
+            HeaderName::from_static("x-chave-id"),
+            HeaderName::from_static("x-data-assinatura"),
+            HeaderName::from_static("x-nonce"),
+            HeaderName::from_static("x-versao-assinatura"),
+            HeaderName::from_static("x-assinatura"),
+        ])
+        .expose_headers([
+            HeaderName::from_static("x-assinatura-servidor"),
+            HeaderName::from_static("x-chave-servidor-id"),
+            HeaderName::from_static("x-algoritmo-servidor"),
+            HeaderName::from_static("x-versao-assinatura-servidor"),
+        ])
+        .max_age(std::time::Duration::from_secs(600));
+
+    Router::new()
+        .route("/saude", get(consultar_saude))
+        .route("/api/v1/identidades/chave-servidor", get(consultar_chave_publica_servidor))
+        .route("/api/v1/identidades/criptografia", get(consultar_perfil_criptografico))
+        .with_state(estado_publico)
+        .merge(rotas_protegidas)
+        .layer(axum::extract::DefaultBodyLimit::max(tamanho_maximo))
+        .layer(cors)
+        .layer(TraceLayer::new_for_http())
+}
+
+#[derive(Serialize)]
+struct RespostaChavePublicaServidor {
+    identificador: String,
+    algoritmo: String,
+    protocolo: u16,
+    chave_publica: String,
+}
+
+async fn consultar_perfil_criptografico(State(estado): State<EstadoAplicacao>) -> Json<crate::criptografia::PerfilCriptografico> {
+    Json(crate::criptografia::consultar_perfil(
+        estado.configuracao.chave_privada_servidor.is_some(),
+        estado.configuracao.aceitar_assinatura_legada,
+    ))
+}
+
+async fn consultar_chave_publica_servidor(
+    State(estado): State<EstadoAplicacao>,
+) -> Result<Json<RespostaChavePublicaServidor>, (StatusCode, Json<RespostaErro>)> {
+    let Some(chave_publica) = crate::seguranca::chave_publica_servidor(&estado.configuracao) else {
+        return Err(resposta_evento(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "assinatura_servidor_desabilitada",
+            "A assinatura de respostas do servidor ainda nao foi configurada",
+        ));
+    };
+    Ok(Json(RespostaChavePublicaServidor {
+        identificador: estado.configuracao.identificador_chave_servidor.clone(),
+        algoritmo: "Ed25519".to_owned(),
+        protocolo: 1,
+        chave_publica,
+    }))
+}
+
+async fn consultar_saude() -> Json<RespostaSaude> {
+    Json(RespostaSaude {
+        servico: NOME_SERVICO.to_owned(),
+        estado: "operacional".to_owned(),
+        versao: VERSAO_SERVICO.to_owned(),
+    })
+}
+
+async fn verificar_acesso(Extension(identidade): Extension<IdentidadeAutenticada>) -> Json<RespostaGateway> {
+    Json(RespostaGateway {
+        autorizado: true,
+        sujeito: identidade.sujeito,
+        aplicativo: identidade.aplicativo,
+        permissoes: identidade.permissoes,
+    })
+}
+
+async fn inscrever_eventos(
+    State(estado): State<EstadoAplicacao>,
+    Extension(identidade): Extension<IdentidadeAutenticada>,
+    Json(pedido): Json<NovaInscricao>,
+) -> Result<Json<ResultadoOperacao>, (StatusCode, Json<RespostaErro>)> {
+    validar_permissao(&identidade)?;
+    let servico = obter_eventos(&estado)?;
+    servico.inscrever(&identidade.aplicativo, pedido.tipos).await.map_err(erro_evento)?;
+    Ok(Json(ResultadoOperacao { concluido: true }))
+}
+
+async fn publicar_evento(
+    State(estado): State<EstadoAplicacao>,
+    Extension(identidade): Extension<IdentidadeAutenticada>,
+    Json(pedido): Json<NovoEvento>,
+) -> Result<Json<ResultadoPublicacao>, (StatusCode, Json<RespostaErro>)> {
+    validar_permissao(&identidade)?;
+    let servico = obter_eventos(&estado)?;
+    servico
+        .publicar(&identidade.aplicativo, &identidade.sujeito, pedido)
+        .await
+        .map(Json)
+        .map_err(erro_evento)
+}
+
+async fn receber_eventos(
+    State(estado): State<EstadoAplicacao>,
+    Extension(identidade): Extension<IdentidadeAutenticada>,
+    Json(consulta): Json<LimiteConsulta>,
+) -> Result<Json<Vec<EventoRecebido>>, (StatusCode, Json<RespostaErro>)> {
+    validar_permissao(&identidade)?;
+    let servico = obter_eventos(&estado)?;
+    servico
+        .receber(&identidade.aplicativo, &identidade.sujeito, consulta.limite.unwrap_or(10))
+        .await
+        .map(Json)
+        .map_err(erro_evento)
+}
+
+async fn inscrever_sincronizacao(
+    State(estado): State<EstadoAplicacao>,
+    Extension(identidade): Extension<IdentidadeAutenticada>,
+    Json(pedido): Json<NovaInscricaoSincronizacao>,
+) -> Result<Json<ResultadoOperacao>, (StatusCode, Json<RespostaErro>)> {
+    validar_permissao_sincronizacao(&identidade)?;
+    let servico = obter_sincronizacao(&estado)?;
+    servico.inscrever(&identidade.aplicativo, pedido.recursos).await.map_err(erro_sincronizacao)?;
+    Ok(Json(ResultadoOperacao { concluido: true }))
+}
+
+async fn publicar_delta(
+    State(estado): State<EstadoAplicacao>,
+    Extension(identidade): Extension<IdentidadeAutenticada>,
+    Json(pedido): Json<NovoDelta>,
+) -> Result<Json<ResultadoPublicacaoDelta>, (StatusCode, Json<RespostaErro>)> {
+    validar_permissao_sincronizacao(&identidade)?;
+    let servico = obter_sincronizacao(&estado)?;
+    servico
+        .publicar(&identidade.aplicativo, &identidade.sujeito, pedido)
+        .await
+        .map(Json)
+        .map_err(erro_sincronizacao)
+}
+
+async fn consultar_deltas(
+    State(estado): State<EstadoAplicacao>,
+    Extension(identidade): Extension<IdentidadeAutenticada>,
+    Json(consulta): Json<ConsultaDeltas>,
+) -> Result<Json<ResultadoConsultaDeltas>, (StatusCode, Json<RespostaErro>)> {
+    validar_permissao_sincronizacao(&identidade)?;
+    let servico = obter_sincronizacao(&estado)?;
+    servico
+        .consultar(&identidade.aplicativo, &identidade.sujeito, consulta)
+        .await
+        .map(Json)
+        .map_err(erro_sincronizacao)
+}
+
+#[derive(Debug, Deserialize)]
+struct ConsultaTelemetria {
+    limite: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+struct HeartbeatAplicativo {
+    estado: Option<String>,
+}
+
+async fn registrar_heartbeat(
+    State(estado): State<EstadoAplicacao>,
+    Extension(identidade): Extension<IdentidadeAutenticada>,
+    Json(pedido): Json<HeartbeatAplicativo>,
+) -> Result<Json<ResultadoOperacao>, (StatusCode, Json<RespostaErro>)> {
+    if !identidade
+        .permissoes
+        .iter()
+        .any(|permissao| permissao == "telemetria:enviar" || permissao == "admin:*")
+    {
+        return Err(resposta_evento(
+            StatusCode::FORBIDDEN,
+            "permissao_insuficiente",
+            "O token nao pode enviar heartbeat",
+        ));
+    }
+    let servico = obter_telemetria(&estado)?;
+    servico
+        .registrar_heartbeat(&identidade.aplicativo, &identidade.versao, pedido.estado.as_deref().unwrap_or("operacional"))
+        .await
+        .map_err(erro_telemetria)?;
+    Ok(Json(ResultadoOperacao { concluido: true }))
+}
+
+async fn registrar_chave_identidade(
+    State(estado): State<EstadoAplicacao>,
+    Extension(identidade): Extension<IdentidadeAutenticada>,
+    Json(pedido): Json<NovaChavePublica>,
+) -> Result<Json<ResultadoOperacao>, (StatusCode, Json<RespostaErro>)> {
+    validar_acesso_fundador_com_permissao(&estado, &identidade, "identidade:gerenciar")?;
+    let servico = obter_identidades(&estado)?;
+    servico.registrar_chave(&estado.configuracao, pedido).await.map_err(erro_identidade)?;
+    Ok(Json(ResultadoOperacao { concluido: true }))
+}
+
+async fn revogar_chave_identidade(
+    State(estado): State<EstadoAplicacao>,
+    Extension(identidade): Extension<IdentidadeAutenticada>,
+    Json(pedido): Json<RevogacaoChave>,
+) -> Result<Json<ResultadoOperacao>, (StatusCode, Json<RespostaErro>)> {
+    validar_acesso_fundador_com_permissao(&estado, &identidade, "identidade:gerenciar")?;
+    let servico = obter_identidades(&estado)?;
+    let concluido = servico.revogar_chave(pedido).await.map_err(erro_identidade)?;
+    if !concluido {
+        return Err(resposta_evento(
+            StatusCode::NOT_FOUND,
+            "chave_nao_encontrada",
+            "A chave nao existe ou ja foi revogada",
+        ));
+    }
+    Ok(Json(ResultadoOperacao { concluido }))
+}
+
+#[derive(Debug, Deserialize)]
+struct ConsultaChavesIdentidade {
+    aplicativo: String,
+}
+
+async fn consultar_chaves_identidade(
+    State(estado): State<EstadoAplicacao>,
+    Extension(identidade): Extension<IdentidadeAutenticada>,
+    Json(pedido): Json<ConsultaChavesIdentidade>,
+) -> Result<Json<Vec<crate::identidades::ChavePublicaRegistrada>>, (StatusCode, Json<RespostaErro>)> {
+    validar_acesso_fundador_com_permissao(&estado, &identidade, "identidade:gerenciar")?;
+    let servico = obter_identidades(&estado)?;
+    servico.consultar_chaves(&pedido.aplicativo).await.map(Json).map_err(erro_identidade)
+}
+
+async fn revogar_token_identidade(
+    State(estado): State<EstadoAplicacao>,
+    Extension(identidade): Extension<IdentidadeAutenticada>,
+    Json(pedido): Json<RevogacaoToken>,
+) -> Result<Json<ResultadoOperacao>, (StatusCode, Json<RespostaErro>)> {
+    validar_acesso_fundador_com_permissao(&estado, &identidade, "identidade:gerenciar")?;
+    let servico = obter_identidades(&estado)?;
+    servico.revogar_token(pedido).await.map_err(erro_identidade)?;
+    Ok(Json(ResultadoOperacao { concluido: true }))
+}
+
+fn obter_identidades(estado: &EstadoAplicacao) -> Result<&ServicoIdentidades, (StatusCode, Json<RespostaErro>)> {
+    estado.identidades.as_deref().ok_or_else(|| {
+        resposta_evento(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "cofre_indisponivel",
+            "O Cofre de Identidade nao esta disponivel",
+        )
+    })
+}
+
+fn erro_identidade(erro: String) -> (StatusCode, Json<RespostaErro>) {
+    if let Some(mensagem) = erro.strip_prefix("entrada:") {
+        return resposta_evento(StatusCode::BAD_REQUEST, "dados_identidade_invalidos", mensagem);
+    }
+    resposta_evento(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "falha_no_cofre",
+        "Nao foi possivel concluir a operacao de identidade",
+    )
+}
+
+async fn consultar_telemetria(
+    State(estado): State<EstadoAplicacao>,
+    Extension(identidade): Extension<IdentidadeAutenticada>,
+    Json(consulta): Json<ConsultaTelemetria>,
+) -> Result<Json<Vec<ResumoTelemetria>>, (StatusCode, Json<RespostaErro>)> {
+    validar_acesso_fundador(&estado, &identidade)?;
+    let servico = obter_telemetria(&estado)?;
+    servico
+        .consultar_resumos(consulta.limite.unwrap_or(60))
+        .await
+        .map(Json)
+        .map_err(erro_telemetria)
+}
+
+async fn consultar_saude_privada(
+    State(estado): State<EstadoAplicacao>,
+    Extension(identidade): Extension<IdentidadeAutenticada>,
+    Json(_consulta): Json<ConsultaTelemetria>,
+) -> Result<Json<SaudePrivada>, (StatusCode, Json<RespostaErro>)> {
+    validar_acesso_fundador(&estado, &identidade)?;
+    let servico = obter_telemetria(&estado)?;
+    servico
+        .consultar_saude(VERSAO_SERVICO, estado.configuracao.versoes_aplicativos.keys().cloned().collect())
+        .await
+        .map(Json)
+        .map_err(erro_telemetria)
+}
+
+async fn consultar_auditoria(
+    State(estado): State<EstadoAplicacao>,
+    Extension(identidade): Extension<IdentidadeAutenticada>,
+    Json(consulta): Json<ConsultaTelemetria>,
+) -> Result<Json<Vec<RegistroAuditoriaAgregada>>, (StatusCode, Json<RespostaErro>)> {
+    validar_acesso_fundador(&estado, &identidade)?;
+    let servico = obter_telemetria(&estado)?;
+    servico
+        .consultar_auditoria(consulta.limite.unwrap_or(60))
+        .await
+        .map(Json)
+        .map_err(erro_telemetria)
+}
+
+fn validar_acesso_fundador(estado: &EstadoAplicacao, identidade: &IdentidadeAutenticada) -> Result<(), (StatusCode, Json<RespostaErro>)> {
+    validar_acesso_fundador_com_permissoes(estado, identidade, &["telemetria:ler", "governanca:ler"])
+}
+
+fn validar_acesso_fundador_com_permissao(
+    estado: &EstadoAplicacao,
+    identidade: &IdentidadeAutenticada,
+    permissao: &str,
+) -> Result<(), (StatusCode, Json<RespostaErro>)> {
+    validar_acesso_fundador_com_permissoes(estado, identidade, &[permissao])
+}
+
+fn validar_acesso_fundador_com_permissoes(
+    estado: &EstadoAplicacao,
+    identidade: &IdentidadeAutenticada,
+    permissoes: &[&str],
+) -> Result<(), (StatusCode, Json<RespostaErro>)> {
+    let aplicativo_autorizado = identidade.aplicativo == estado.configuracao.aplicativo_administrativo;
+    let sujeito_autorizado = estado.configuracao.sujeitos_fundadores.contains(&identidade.sujeito);
+    let permissao_autorizada = identidade
+        .permissoes
+        .iter()
+        .any(|item| item == "admin:*" || permissoes.contains(&item.as_str()));
+    if aplicativo_autorizado && sujeito_autorizado && permissao_autorizada {
+        Ok(())
+    } else {
+        Err(resposta_evento(
+            StatusCode::FORBIDDEN,
+            "acesso_privado_negado",
+            "A operacao e restrita ao aplicativo administrativo e a identidades fundadoras com permissao especifica",
+        ))
+    }
+}
+
+fn obter_telemetria(estado: &EstadoAplicacao) -> Result<&ServicoTelemetria, (StatusCode, Json<RespostaErro>)> {
+    estado.telemetria.as_deref().ok_or_else(|| {
+        resposta_evento(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "telemetria_indisponivel",
+            "O servico de telemetria nao esta disponivel",
+        )
+    })
+}
+
+fn erro_telemetria(erro: String) -> (StatusCode, Json<RespostaErro>) {
+    if let Some(mensagem) = erro.strip_prefix("entrada:") {
+        return resposta_evento(StatusCode::BAD_REQUEST, "dados_telemetria_invalidos", mensagem);
+    }
+    resposta_evento(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "falha_na_telemetria",
+        "Nao foi possivel concluir a operacao de telemetria",
+    )
+}
+
+async fn confirmar_evento(
+    State(estado): State<EstadoAplicacao>,
+    Extension(identidade): Extension<IdentidadeAutenticada>,
+    Path(id): Path<String>,
+) -> Result<Json<ResultadoOperacao>, (StatusCode, Json<RespostaErro>)> {
+    validar_permissao(&identidade)?;
+    let servico = obter_eventos(&estado)?;
+    let concluido = servico.confirmar(&identidade.aplicativo, &identidade.sujeito, &id).await.map_err(erro_evento)?;
+    if !concluido {
+        return Err(resposta_evento(
+            StatusCode::NOT_FOUND,
+            "evento_nao_encontrado",
+            "O evento nao existe ou nao pertence a este aplicativo",
+        ));
+    }
+    Ok(Json(ResultadoOperacao { concluido }))
+}
+
+async fn registrar_falha_evento(
+    State(estado): State<EstadoAplicacao>,
+    Extension(identidade): Extension<IdentidadeAutenticada>,
+    Path(id): Path<String>,
+) -> Result<Json<ResultadoOperacao>, (StatusCode, Json<RespostaErro>)> {
+    validar_permissao(&identidade)?;
+    let servico = obter_eventos(&estado)?;
+    let concluido = servico.falhar(&identidade.aplicativo, &identidade.sujeito, &id).await.map_err(erro_evento)?;
+    if !concluido {
+        return Err(resposta_evento(
+            StatusCode::NOT_FOUND,
+            "evento_nao_encontrado",
+            "O evento nao existe ou nao pertence a este aplicativo",
+        ));
+    }
+    Ok(Json(ResultadoOperacao { concluido }))
+}
+
+fn obter_eventos(estado: &EstadoAplicacao) -> Result<&ServicoEventos, (StatusCode, Json<RespostaErro>)> {
+    estado.eventos.as_deref().ok_or_else(|| {
+        resposta_evento(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "eventos_indisponiveis",
+            "O barramento de eventos nao esta disponivel",
+        )
+    })
+}
+
+fn obter_sincronizacao(estado: &EstadoAplicacao) -> Result<&ServicoSincronizacao, (StatusCode, Json<RespostaErro>)> {
+    estado.sincronizacao.as_deref().ok_or_else(|| {
+        resposta_evento(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "sincronizacao_indisponivel",
+            "O servico Delta Sync nao esta disponivel",
+        )
+    })
+}
+
+fn validar_permissao_sincronizacao(identidade: &IdentidadeAutenticada) -> Result<(), (StatusCode, Json<RespostaErro>)> {
+    if identidade
+        .permissoes
+        .iter()
+        .any(|permissao| permissao == "sincronizacao:acessar" || permissao == "admin:*")
+    {
+        Ok(())
+    } else {
+        Err(resposta_evento(
+            StatusCode::FORBIDDEN,
+            "permissao_insuficiente",
+            "O token nao possui permissao para acessar o Delta Sync",
+        ))
+    }
+}
+
+fn erro_sincronizacao(erro: String) -> (StatusCode, Json<RespostaErro>) {
+    if let Some(mensagem) = erro.strip_prefix("entrada:") {
+        return resposta_evento(StatusCode::BAD_REQUEST, "dados_sincronizacao_invalidos", mensagem);
+    }
+    resposta_evento(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "falha_na_sincronizacao",
+        "Nao foi possivel concluir a operacao de sincronizacao",
+    )
+}
+
+fn validar_permissao(identidade: &IdentidadeAutenticada) -> Result<(), (StatusCode, Json<RespostaErro>)> {
+    if identidade
+        .permissoes
+        .iter()
+        .any(|permissao| permissao == "eventos:acessar" || permissao == "admin:*")
+    {
+        Ok(())
+    } else {
+        Err(resposta_evento(
+            StatusCode::FORBIDDEN,
+            "permissao_insuficiente",
+            "O token nao possui permissao para acessar o barramento de eventos",
+        ))
+    }
+}
+
+fn erro_evento(erro: String) -> (StatusCode, Json<RespostaErro>) {
+    let _ = erro;
+    resposta_evento(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "falha_no_barramento",
+        "Nao foi possivel concluir a operacao no barramento de eventos",
+    )
+}
+
+fn resposta_evento(status: StatusCode, codigo: &str, mensagem: &str) -> (StatusCode, Json<RespostaErro>) {
+    (
+        status,
+        Json(RespostaErro {
+            codigo: codigo.to_owned(),
+            mensagem: mensagem.to_owned(),
+        }),
+    )
+}
+
+async fn aguardar_encerramento() {
+    if let Err(erro) = tokio::signal::ctrl_c().await {
+        tracing::error!(erro = %erro, "Falha ao aguardar sinal de encerramento");
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::{HeaderValue, Request, StatusCode};
+    use base64::Engine;
+    use base64::engine::general_purpose::STANDARD;
+    use ed25519_dalek::{Signer, SigningKey};
+    use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
+    use std::collections::{HashMap, HashSet};
+    use std::time::{SystemTime, UNIX_EPOCH};
+    use tower::ServiceExt;
+
+    use crate::modelos::DadosToken;
+    use crate::seguranca::{PartesAssinatura, montar_conteudo_assinado};
+
+    fn configuracao_teste() -> (Configuracao, SigningKey) {
+        let chave = SigningKey::from_bytes(&[21_u8; 32]);
+        let mut chaves = HashMap::new();
+        chaves.insert("instalacao-1".to_owned(), chave.verifying_key());
+
+        let mut chaves_aplicativos = HashMap::new();
+        chaves_aplicativos.insert("acta".to_owned(), chaves);
+
+        let mut versoes_aplicativos = HashMap::new();
+        versoes_aplicativos.insert("acta".to_owned(), vec!["1.0.0".to_owned()]);
+
+        let configuracao = Configuracao {
+            mongodb_uri: "mongodb://localhost:27017".to_owned(),
+            mongodb_banco: "alpha_core_teste".to_owned(),
+            endereco: "127.0.0.1:8080".parse().unwrap(),
+            nivel_log: "info".to_owned(),
+            confiar_ip_encaminhado: false,
+            segredo_token: b"segredo-de-teste-com-mais-de-32-bytes".to_vec(),
+            emissor_token: "korczaktech".to_owned(),
+            audiencia_token: "alpha-core".to_owned(),
+            versoes_aplicativos,
+            chaves_aplicativos,
+            origens_permitidas: Vec::new(),
+            limite_por_ip: 100,
+            limite_por_conta: 50,
+            janela_limite_segundos: 60,
+            tamanho_maximo_corpo: 65_536,
+            tolerancia_assinatura_segundos: 300,
+            aceitar_assinatura_legada: true,
+            aplicativo_administrativo: "alpha-admin".to_owned(),
+            sujeitos_fundadores: HashSet::from(["fundador-teste".to_owned()]),
+            intervalo_telemetria_segundos: 60,
+            retencao_telemetria_dias: 90,
+            identificador_chave_servidor: "alpha-core-teste".to_owned(),
+            chave_privada_servidor: None,
+        };
+
+        (configuracao, chave)
+    }
+
+    fn criar_requisicao_assinada(chave: &SigningKey, segredo: &[u8]) -> Request<Body> {
+        criar_requisicao_assinada_com_nonce(chave, segredo, "identificador-unico-001")
+    }
+
+    fn criar_requisicao_assinada_com_nonce(chave: &SigningKey, segredo: &[u8], nonce: &str) -> Request<Body> {
+        let agora = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+        let data = agora.to_string();
+        let corpo = b"{}".to_vec();
+        let dados = DadosToken {
+            sujeito: "conta-teste".to_owned(),
+            aplicativo: "acta".to_owned(),
+            identificador_chave: "instalacao-1".to_owned(),
+            permissoes: vec!["gateway:acessar".to_owned()],
+            expira_em: agora + 300,
+            emissor: "korczaktech".to_owned(),
+            audiencia: "alpha-core".to_owned(),
+            plano: Some("fundador".to_owned()),
+            identificador_token: None,
+        };
+        let token = encode(&Header::new(Algorithm::HS256), &dados, &EncodingKey::from_secret(segredo)).unwrap();
+        let conteudo = montar_conteudo_assinado(
+            PartesAssinatura {
+                metodo: "POST",
+                caminho: "/api/v1/gateway/verificar",
+                aplicativo: "acta",
+                versao: "1.0.0",
+                identificador_chave: "instalacao-1",
+                data: &data,
+                nonce,
+                token: &token,
+            },
+            &corpo,
+        );
+        let assinatura = STANDARD.encode(chave.sign(&conteudo).to_bytes());
+
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/gateway/verificar")
+            .header("authorization", format!("Bearer {token}"))
+            .header("x-aplicativo", "acta")
+            .header("x-versao-aplicativo", "1.0.0")
+            .header("x-versao-assinatura", "1")
+            .header("content-type", "application/json")
+            .header("x-chave-id", "instalacao-1")
+            .header("x-data-assinatura", data)
+            .header("x-nonce", nonce)
+            .header("x-assinatura", assinatura)
+            .body(Body::from(corpo))
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn rota_de_saude_informa_versao() {
+        let resposta = consultar_saude().await;
+        assert_eq!(resposta.0.servico, "alpha-core");
+        assert_eq!(resposta.0.estado, "operacional");
+        assert!(!resposta.0.versao.is_empty());
+    }
+
+    #[tokio::test]
+    async fn bloqueia_versao_antiga_com_codigo_426() {
+        let (configuracao, _) = configuracao_teste();
+        let aplicacao = construir_aplicacao(configuracao);
+        let requisicao = Request::builder()
+            .method("POST")
+            .uri("/api/v1/gateway/verificar")
+            .header("x-aplicativo", "acta")
+            .header("x-versao-aplicativo", "0.9.0")
+            .header("content-type", "application/json")
+            .body(Body::from("{}"))
+            .unwrap();
+
+        let resposta = aplicacao.oneshot(requisicao).await.unwrap();
+        assert_eq!(resposta.status(), StatusCode::UPGRADE_REQUIRED);
+    }
+
+    #[tokio::test]
+    async fn bloqueia_requisicao_sem_token() {
+        let (configuracao, _) = configuracao_teste();
+        let aplicacao = construir_aplicacao(configuracao);
+        let requisicao = Request::builder()
+            .method("POST")
+            .uri("/api/v1/gateway/verificar")
+            .header("x-aplicativo", "acta")
+            .header("x-versao-aplicativo", "1.0.0")
+            .header("content-type", "application/json")
+            .body(Body::from("{}"))
+            .unwrap();
+
+        let resposta = aplicacao.oneshot(requisicao).await.unwrap();
+        assert_eq!(resposta.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn autoriza_requisicao_assinada_e_bloqueia_repeticao() {
+        let (configuracao, chave) = configuracao_teste();
+        let segredo = configuracao.segredo_token.clone();
+        let aplicacao = construir_aplicacao(configuracao);
+        let primeira = criar_requisicao_assinada(&chave, &segredo);
+        let segunda = criar_requisicao_assinada_com_nonce(&chave, &segredo, "identificador-unico-001");
+
+        let primeira_resposta = aplicacao.clone().oneshot(primeira).await.unwrap();
+        assert_eq!(primeira_resposta.status(), StatusCode::OK);
+
+        let segunda_resposta = aplicacao.oneshot(segunda).await.unwrap();
+        assert_eq!(segunda_resposta.status(), StatusCode::CONFLICT);
+    }
+
+    #[test]
+    fn restringe_telemetria_ao_aplicativo_e_sujeito_fundadores() {
+        let (configuracao, _) = configuracao_teste();
+        let estado = EstadoAplicacao::novo(configuracao);
+        let identidade = IdentidadeAutenticada {
+            sujeito: "fundador-teste".to_owned(),
+            aplicativo: "alpha-admin".to_owned(),
+            versao: "1.0.0".to_owned(),
+            permissoes: vec!["telemetria:ler".to_owned()],
+            plano: Some("fundador".to_owned()),
+        };
+        assert!(validar_acesso_fundador(&estado, &identidade).is_ok());
+
+        let usuario_comum = IdentidadeAutenticada {
+            sujeito: "conta-comum".to_owned(),
+            aplicativo: "alpha-admin".to_owned(),
+            versao: "1.0.0".to_owned(),
+            permissoes: vec!["telemetria:ler".to_owned()],
+            plano: None,
+        };
+        assert!(validar_acesso_fundador(&estado, &usuario_comum).is_err());
+
+        let fundador_sem_permissao = IdentidadeAutenticada {
+            sujeito: "fundador-teste".to_owned(),
+            aplicativo: "alpha-admin".to_owned(),
+            versao: "1.0.0".to_owned(),
+            permissoes: vec!["gateway:acessar".to_owned()],
+            plano: None,
+        };
+        assert!(validar_acesso_fundador(&estado, &fundador_sem_permissao).is_err());
+
+        let app_comum = IdentidadeAutenticada {
+            sujeito: "fundador-teste".to_owned(),
+            aplicativo: "acta".to_owned(),
+            versao: "1.0.0".to_owned(),
+            permissoes: vec!["telemetria:ler".to_owned()],
+            plano: None,
+        };
+        assert!(validar_acesso_fundador(&estado, &app_comum).is_err());
+    }
+
+    #[test]
+    fn exige_escopo_especifico_para_gerenciar_identidades() {
+        let (configuracao, _) = configuracao_teste();
+        let estado = EstadoAplicacao::novo(configuracao);
+        let administrador = IdentidadeAutenticada {
+            sujeito: "fundador-teste".to_owned(),
+            aplicativo: "alpha-admin".to_owned(),
+            versao: "1.0.0".to_owned(),
+            permissoes: vec!["identidade:gerenciar".to_owned()],
+            plano: None,
+        };
+        assert!(validar_acesso_fundador_com_permissao(&estado, &administrador, "identidade:gerenciar").is_ok());
+        assert!(validar_acesso_fundador_com_permissao(&estado, &administrador, "telemetria:ler").is_err());
+
+        let administrador_global = IdentidadeAutenticada {
+            permissoes: vec!["admin:*".to_owned()],
+            ..administrador.clone()
+        };
+        assert!(validar_acesso_fundador_com_permissao(&estado, &administrador_global, "identidade:gerenciar").is_ok());
+    }
+
+    #[test]
+    fn endereco_padrao_e_valido() {
+        let endereco: SocketAddr = "0.0.0.0:10000".parse().unwrap();
+        assert_eq!(endereco.port(), 10000);
+    }
+
+    #[test]
+    fn origem_https_e_cabecalho_valido() {
+        assert!("https://korczaktech.com.br".parse::<HeaderValue>().is_ok());
+    }
+}
