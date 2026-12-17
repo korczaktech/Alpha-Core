@@ -86,12 +86,6 @@ impl Configuracao {
             chaves_aplicativos.insert(aplicativo, chaves_validas);
         }
 
-        for aplicativo in versoes_aplicativos.keys() {
-            if !chaves_aplicativos.contains_key(aplicativo) {
-                return Err(format!("O aplicativo {aplicativo} nao possui chaves publicas cadastradas"));
-            }
-        }
-
         let origens_texto = ler_variavel("ORIGENS_PERMITIDAS", "[]")?;
         let origens: Vec<String> = serde_json::from_str(&origens_texto)
             .map_err(|erro| format!("ORIGENS_PERMITIDAS invalido: {erro}"))?;
