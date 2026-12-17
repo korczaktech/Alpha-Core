@@ -48,6 +48,7 @@ pub fn validar_assinatura(
         .map_err(|_| "Assinatura nao confere".to_owned())
 }
 
+#[derive(Clone, Copy)]
 pub struct PartesAssinatura<'a> {
     pub metodo: &'a str,
     pub caminho: &'a str,
