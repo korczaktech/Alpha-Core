@@ -528,15 +528,15 @@ impl ServicoTelemetria {
         Ok(resultados)
     }
 
-    pub async fn consultar_saude(&self, versao: &str) -> SaudePrivada {
+    pub async fn consultar_saude(&self, versao: &str) -> Result<SaudePrivada, String> {
         let consultado_em = agora();
         let mongodb = if self.cliente.database("admin").run_command(doc! { "ping": 1 }).await.is_ok() {
             "operacional"
         } else {
             "indisponivel"
         };
-        let aplicativos = self.consultar_aplicativos().await.unwrap_or_default();
-        SaudePrivada {
+        let aplicativos = self.consultar_aplicativos().await?;
+        Ok(SaudePrivada {
             servico: "alpha-core".to_owned(),
             estado: if mongodb == "operacional" { "operacional" } else { "degradado" }.to_owned(),
             versao: versao.to_owned(),
@@ -544,7 +544,7 @@ impl ServicoTelemetria {
             iniciado_em: self.iniciado_em,
             consultado_em,
             aplicativos,
-        }
+        })
     }
 }
 
