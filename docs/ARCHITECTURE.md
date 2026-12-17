@@ -14,7 +14,7 @@
 
 | Módulo | Fase | Responsabilidade |
 |---|---:|---|
-| Porteiro / Gateway | 1 | Entrada HTTP, validação, autenticação, autorização, rate limit e política de versões |
+| Porteiro / Gateway | 1 | Entrada HTTP, validação, autenticação, autorização, rate limit e política de versões — implementação inicial criada |
 | Roteador de Eventos | 2 | Publicação, assinatura, persistência e entrega de eventos |
 | Delta Sync | 3 | Cursores e entrega incremental de alterações |
 | Telemetria Privada | 4 | Métricas agregadas, saúde e auditoria |
