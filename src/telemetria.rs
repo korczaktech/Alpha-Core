@@ -95,6 +95,7 @@ struct DocumentoBatimento {
     #[serde(rename = "_id")]
     aplicativo: String,
     versao: String,
+    estado: String,
     ultimo_sinal: i64,
     expira_em_data: DateTime,
 }
@@ -496,11 +497,15 @@ impl ServicoTelemetria {
         Ok(registros)
     }
 
-    pub async fn registrar_heartbeat(&self, aplicativo: &str, versao: &str) -> Result<(), String> {
+    pub async fn registrar_heartbeat(&self, aplicativo: &str, versao: &str, estado: &str) -> Result<(), String> {
+        if !matches!(estado, "operacional" | "degradado") {
+            return Err("Estado de heartbeat invalido".to_owned());
+        }
         let agora = agora();
         let documento = DocumentoBatimento {
             aplicativo: limitar_texto(aplicativo, 64),
             versao: limitar_texto(versao, 64),
+            estado: estado.to_owned(),
             ultimo_sinal: agora,
             expira_em_data: DateTime::from_millis(agora.saturating_add(180).saturating_mul(1000)),
         };
@@ -509,6 +514,7 @@ impl ServicoTelemetria {
                 doc! { "_id": &documento.aplicativo },
                 doc! { "$set": {
                     "versao": &documento.versao,
+                    "estado": &documento.estado,
                     "ultimo_sinal": documento.ultimo_sinal,
                     "expira_em_data": documento.expira_em_data
                 }},
@@ -532,7 +538,7 @@ impl ServicoTelemetria {
                 aplicativo: item.aplicativo,
                 versao: item.versao,
                 ultimo_sinal: item.ultimo_sinal,
-                estado: "ativo".to_owned(),
+                estado: item.estado,
             });
         }
         resultados.sort_by(|a, b| a.aplicativo.cmp(&b.aplicativo));
@@ -669,7 +675,7 @@ mod testes {
         assert_eq!(resumos[0].contas_ativas, 1);
         assert_eq!(resumos[0].planos[0].contas, 1);
 
-        servico.registrar_heartbeat("acta", "1.0.0").await.unwrap();
+        servico.registrar_heartbeat("acta", "1.0.0", "operacional").await.unwrap();
         let aplicativos = servico.consultar_aplicativos().await.unwrap();
         assert_eq!(aplicativos.len(), 1);
         assert_eq!(aplicativos[0].estado, "ativo");
