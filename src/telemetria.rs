@@ -331,12 +331,12 @@ impl ServicoTelemetria {
             std::mem::replace(&mut *atual, Acumulador::novo(agora))
         };
 
-        let resumo = self.criar_resumo(acumulador, agora);
-        match self.resumos.insert_one(resumo.clone()).await {
+        let resumo = self.criar_resumo(acumulador.clone(), agora);
+        match self.resumos.insert_one(resumo).await {
             Ok(_) => Ok(true),
             Err(erro) => {
                 let mut atual = self.acumulador.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                atual.mesclar(acumulador_de_resumo(&resumo));
+                atual.mesclar(acumulador);
                 Err(format!("Falha ao gravar resumo agregado: {erro}"))
             }
         }
