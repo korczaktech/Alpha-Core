@@ -206,7 +206,7 @@ impl ServicoSincronizacao {
 
         if let Some(existente) = self
             .deltas
-            .find_one(doc! { "origem": origem, "idempotencia": &chave_idempotencia })
+            .find_one(doc! { "origem": origem, "idempotencia": &novo.chave_idempotencia })
             .await
             .map_err(|erro| format!("Falha ao consultar idempotencia do delta: {erro}"))?
         {
@@ -265,7 +265,7 @@ impl ServicoSincronizacao {
             Err(erro) if erro.to_string().contains("E11000") => {
                 let existente = self
                     .deltas
-                    .find_one(doc! { "origem": origem, "idempotencia": &novo.chave_idempotencia })
+                    .find_one(doc! { "origem": origem, "idempotencia": &chave_idempotencia })
                     .await
                     .map_err(|consulta| format!("Falha ao recuperar delta repetido: {consulta}"))?;
                 let Some(existente) = existente else {
