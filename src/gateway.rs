@@ -1,0 +1,358 @@
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::body::{to_bytes, Body};
+use axum::extract::{ConnectInfo, State};
+use axum::http::{header::AUTHORIZATION, HeaderMap, Request, StatusCode};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+
+use crate::configuracao::Configuracao;
+use crate::limites::{Limitador, ProtetorRepeticao};
+use crate::modelos::{IdentidadeAutenticada, RespostaErro};
+use crate::seguranca::{
+    data_dentro_da_validade, montar_conteudo_assinado, validar_assinatura, validar_token,
+    validade_nonce,
+};
+
+#[derive(Clone)]
+pub struct EstadoAplicacao {
+    pub configuracao: Arc<Configuracao>,
+    pub limitador: Arc<Limitador>,
+    pub protetor_repeticao: Arc<ProtetorRepeticao>,
+}
+
+impl EstadoAplicacao {
+    pub fn novo(configuracao: Configuracao) -> Self {
+        Self {
+            configuracao: Arc::new(configuracao),
+            limitador: Arc::new(Limitador::novo()),
+            protetor_repeticao: Arc::new(ProtetorRepeticao::novo()),
+        }
+    }
+}
+
+pub async fn validar_requisicao(
+    State(estado): State<EstadoAplicacao>,
+    requisicao: Request<Body>,
+    proxima: Next,
+) -> Response {
+    let (mut partes, corpo) = requisicao.into_parts();
+    let tamanho_maximo = estado.configuracao.tamanho_maximo_corpo;
+
+    let bytes_corpo = match to_bytes(corpo, tamanho_maximo).await {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            return resposta_erro(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "corpo_muito_grande",
+                "O corpo da requisicao ultrapassa o limite permitido",
+            );
+        }
+    };
+
+    let endereco_ip = partes
+        .extensions
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ConnectInfo(endereco)| endereco.ip().to_string())
+        .unwrap_or_else(|| "origem-desconhecida".to_owned());
+
+    let janela = Duration::from_secs(estado.configuracao.janela_limite_segundos);
+    if !estado
+        .limitador
+        .permitir(
+            format!("ip:{endereco_ip}"),
+            estado.configuracao.limite_por_ip,
+            janela,
+        )
+        .await
+    {
+        return resposta_erro(
+            StatusCode::TOO_MANY_REQUESTS,
+            "limite_por_ip",
+            "O limite de requisicoes desta origem foi atingido",
+        );
+    }
+
+    let aplicativo = match ler_cabecalho(&partes.headers, "x-aplicativo") {
+        Ok(valor) => valor,
+        Err(resposta) => return resposta,
+    };
+
+    let versao = match ler_cabecalho(&partes.headers, "x-versao-aplicativo") {
+        Ok(valor) => valor,
+        Err(resposta) => return resposta,
+    };
+
+    let versoes_permitidas = match estado.configuracao.versoes_aplicativos.get(&aplicativo) {
+        Some(versoes) => versoes,
+        None => {
+            return resposta_erro(
+                StatusCode::FORBIDDEN,
+                "aplicativo_nao_reconhecido",
+                "O aplicativo nao esta cadastrado no Alpha Core",
+            );
+        }
+    };
+
+    if !versoes_permitidas.iter().any(|permitida| permitida == &versao) {
+        return resposta_erro(
+            StatusCode::UPGRADE_REQUIRED,
+            "versao_bloqueada",
+            "Esta versao do aplicativo nao esta autorizada. Atualize o aplicativo.",
+        );
+    }
+
+    let token = match ler_token(&partes.headers) {
+        Ok(valor) => valor,
+        Err(resposta) => return resposta,
+    };
+
+    let dados_token = match validar_token(&token, &estado.configuracao) {
+        Ok(dados) => dados,
+        Err(_) => {
+            return resposta_erro(
+                StatusCode::UNAUTHORIZED,
+                "token_invalido",
+                "A autenticacao da requisicao nao foi aceita",
+            );
+        }
+    };
+
+    if dados_token.aplicativo != aplicativo {
+        return resposta_erro(
+            StatusCode::FORBIDDEN,
+            "aplicativo_nao_corresponde",
+            "O token nao pertence ao aplicativo informado",
+        );
+    }
+
+    if !dados_token.permissoes.iter().any(|permissao| permissao == "gateway:acessar") {
+        return resposta_erro(
+            StatusCode::FORBIDDEN,
+            "permissao_insuficiente",
+            "O token nao possui permissao para acessar o gateway",
+        );
+    }
+
+    let identificador_chave = match ler_cabecalho(&partes.headers, "x-chave-id") {
+        Ok(valor) => valor,
+        Err(resposta) => return resposta,
+    };
+
+    let data_texto = match ler_cabecalho(&partes.headers, "x-data-assinatura") {
+        Ok(valor) => valor,
+        Err(resposta) => return resposta,
+    };
+
+    let data = match data_texto.parse::<i64>() {
+        Ok(valor) => valor,
+        Err(_) => {
+            return resposta_erro(
+                StatusCode::BAD_REQUEST,
+                "data_assinatura_invalida",
+                "A data da assinatura precisa ser um horario Unix em segundos",
+            );
+        }
+    };
+
+    let agora = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duracao| duracao.as_secs() as i64)
+        .unwrap_or_default();
+
+    if !data_dentro_da_validade(
+        data,
+        agora,
+        estado.configuracao.tolerancia_assinatura_segundos,
+    ) {
+        return resposta_erro(
+            StatusCode::UNAUTHORIZED,
+            "assinatura_fora_da_validade",
+            "A assinatura esta fora da janela de tempo permitida",
+        );
+    }
+
+    let nonce = match ler_cabecalho(&partes.headers, "x-nonce") {
+        Ok(valor) => valor,
+        Err(resposta) => return resposta,
+    };
+
+    if nonce.len() < 16
+        || nonce.len() > 128
+        || !nonce
+            .bytes()
+            .all(|caractere| caractere.is_ascii_alphanumeric() || caractere == b'-' || caractere == b'_')
+    {
+        return resposta_erro(
+            StatusCode::BAD_REQUEST,
+            "nonce_invalido",
+            "O identificador unico da requisicao possui formato invalido",
+        );
+    }
+
+    let assinatura = match ler_cabecalho(&partes.headers, "x-assinatura") {
+        Ok(valor) => valor,
+        Err(resposta) => return resposta,
+    };
+
+    let caminho = partes
+        .uri
+        .path_and_query()
+        .map(|valor| valor.as_str())
+        .unwrap_or(partes.uri.path());
+
+    let conteudo_assinado = montar_conteudo_assinado(
+        partes.method.as_str(),
+        caminho,
+        &data_texto,
+        &nonce,
+        &bytes_corpo,
+    );
+
+    if validar_assinatura(
+        &estado.configuracao,
+        &aplicativo,
+        &identificador_chave,
+        &assinatura,
+        &conteudo_assinado,
+    )
+    .is_err()
+    {
+        return resposta_erro(
+            StatusCode::UNAUTHORIZED,
+            "assinatura_invalida",
+            "A assinatura digital da requisicao nao foi aceita",
+        );
+    }
+
+    let identificador_repeticao = format!("{aplicativo}:{identificador_chave}:{nonce}");
+    if !estado
+        .protetor_repeticao
+        .registrar(
+            identificador_repeticao,
+            validade_nonce(estado.configuracao.tolerancia_assinatura_segundos),
+        )
+        .await
+    {
+        return resposta_erro(
+            StatusCode::CONFLICT,
+            "requisicao_repetida",
+            "Esta requisicao ja foi recebida anteriormente",
+        );
+    }
+
+    if !estado
+        .limitador
+        .permitir(
+            format!("conta:{}", dados_token.sujeito),
+            estado.configuracao.limite_por_conta,
+            janela,
+        )
+        .await
+    {
+        return resposta_erro(
+            StatusCode::TOO_MANY_REQUESTS,
+            "limite_por_conta",
+            "O limite de requisicoes desta conta foi atingido",
+        );
+    }
+
+    partes.extensions.insert(IdentidadeAutenticada {
+        sujeito: dados_token.sujeito,
+        aplicativo,
+        permissoes: dados_token.permissoes,
+    });
+
+    let requisicao_validada = Request::from_parts(partes, Body::from(bytes_corpo));
+    proxima.run(requisicao_validada).await
+}
+
+pub fn ler_cabecalho(headers: &HeaderMap, nome: &'static str) -> Result<String, Response> {
+    headers
+        .get(nome)
+        .and_then(|valor| valor.to_str().ok())
+        .filter(|valor| !valor.trim().is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| {
+            resposta_erro(
+                StatusCode::BAD_REQUEST,
+                "cabecalho_obrigatorio",
+                "A requisicao nao possui todos os cabecalhos obrigatorios",
+            )
+        })
+}
+
+fn ler_token(headers: &HeaderMap) -> Result<String, Response> {
+    let valor = headers
+        .get(AUTHORIZATION)
+        .and_then(|valor| valor.to_str().ok())
+        .ok_or_else(|| {
+            resposta_erro(
+                StatusCode::UNAUTHORIZED,
+                "autenticacao_obrigatoria",
+                "Informe um token de acesso valido",
+            )
+        })?;
+
+    valor
+        .strip_prefix("Bearer ")
+        .filter(|token| !token.trim().is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| {
+            resposta_erro(
+                StatusCode::UNAUTHORIZED,
+                "formato_de_autenticacao_invalido",
+                "Utilize o esquema Bearer para enviar o token",
+            )
+        })
+}
+
+fn resposta_erro(status: StatusCode, codigo: &str, mensagem: &str) -> Response {
+    (
+        status,
+        Json(RespostaErro {
+            codigo: codigo.to_owned(),
+            mensagem: mensagem.to_owned(),
+        }),
+    )
+        .into_response()
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    use axum::http::HeaderMap;
+
+    #[test]
+    fn rejeita_cabecalho_ausente() {
+        let cabecalhos = HeaderMap::new();
+        assert!(ler_cabecalho(&cabecalhos, "x-aplicativo").is_err());
+    }
+
+    #[test]
+    fn aceita_cabecalho_valido() {
+        let mut cabecalhos = HeaderMap::new();
+        cabecalhos.insert("x-aplicativo", "acta".parse().unwrap());
+
+        assert_eq!(ler_cabecalho(&cabecalhos, "x-aplicativo").unwrap(), "acta");
+    }
+
+    #[test]
+    fn rejeita_token_sem_esquema_bearer() {
+        let mut cabecalhos = HeaderMap::new();
+        cabecalhos.insert(AUTHORIZATION, "token".parse().unwrap());
+
+        assert!(ler_token(&cabecalhos).is_err());
+    }
+
+    #[test]
+    fn aceita_token_com_esquema_bearer() {
+        let mut cabecalhos = HeaderMap::new();
+        cabecalhos.insert(AUTHORIZATION, "Bearer token-valido".parse().unwrap());
+
+        assert_eq!(ler_token(&cabecalhos).unwrap(), "token-valido");
+    }
+}
