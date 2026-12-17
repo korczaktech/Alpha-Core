@@ -628,6 +628,15 @@ mod testes {
         };
         assert!(validar_acesso_fundador(&estado, &usuario_comum).is_err());
 
+        let fundador_sem_permissao = IdentidadeAutenticada {
+            sujeito: "fundador-teste".to_owned(),
+            aplicativo: "alpha-admin".to_owned(),
+            versao: "1.0.0".to_owned(),
+            permissoes: vec!["gateway:acessar".to_owned()],
+            plano: None,
+        };
+        assert!(validar_acesso_fundador(&estado, &fundador_sem_permissao).is_err());
+
         let app_comum = IdentidadeAutenticada {
             sujeito: "fundador-teste".to_owned(),
             aplicativo: "acta".to_owned(),
