@@ -27,7 +27,7 @@ pub async fn executar() -> Result<(), String> {
         .await
         .map_err(|erro| format!("Falha ao conectar ao MongoDB: {erro}"))?;
     let eventos = ServicoEventos::conectar(&cliente, &configuracao).await?;
-    let sincronizacao = ServicoSincronizacao::conectar(&cliente, &configuracao).await?;
+    let sincronizacao = ServicoSincronizacao::conectar(&cliente, &configuracao.mongodb_banco).await?;
     let aplicacao = construir_aplicacao_com_servicos(configuracao, Some(eventos), Some(sincronizacao));
 
     let ouvinte = tokio::net::TcpListener::bind(endereco)
