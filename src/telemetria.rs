@@ -264,7 +264,17 @@ impl ServicoTelemetria {
         acumulador.latencia_total_us += u128::from(latencia_us);
         acumulador.latencia_maxima_us = acumulador.latencia_maxima_us.max(latencia_us);
 
-        let faixa = if latencia_us <= 10_000 { 0 } else if latencia_us <= 50_000 { 1 } else if latencia_us <= 100_000 { 2 } else if latencia_us <= 500_000 { 3 } else { 4 };
+        let faixa = if latencia_us <= 10_000 {
+            0
+        } else if latencia_us <= 50_000 {
+            1
+        } else if latencia_us <= 100_000 {
+            2
+        } else if latencia_us <= 500_000 {
+            3
+        } else {
+            4
+        };
         acumulador.latencia_buckets[faixa] += 1;
         *acumulador.status_http.entry(status).or_default() += 1;
 
@@ -310,7 +320,10 @@ impl ServicoTelemetria {
         let sujeito = limitar_texto(sujeito, 128);
         if acumulador.contas_ativas.len() < 10_000 || acumulador.contas_ativas.contains(&sujeito) {
             acumulador.contas_ativas.insert(sujeito.clone());
-            let plano = plano.map(|valor| limitar_texto(valor, 48)).filter(|valor| !valor.is_empty()).unwrap_or_else(|| "nao_informado".to_owned());
+            let plano = plano
+                .map(|valor| limitar_texto(valor, 48))
+                .filter(|valor| !valor.is_empty())
+                .unwrap_or_else(|| "nao_informado".to_owned());
             acumulador.planos.insert(sujeito, plano);
         }
     }
@@ -357,7 +370,10 @@ impl ServicoTelemetria {
         let latencia_buckets = ["ate_10ms", "10_a_50ms", "50_a_100ms", "100_a_500ms", "acima_500ms"]
             .into_iter()
             .zip(acumulador.latencia_buckets)
-            .map(|(faixa, total)| ContadorLatencia { faixa: faixa.to_owned(), total })
+            .map(|(faixa, total)| ContadorLatencia {
+                faixa: faixa.to_owned(),
+                total,
+            })
             .collect();
 
         let mut planos = HashMap::<String, u64>::new();
@@ -365,17 +381,51 @@ impl ServicoTelemetria {
             *planos.entry(plano.clone()).or_default() += 1;
         }
 
-        let aplicativos = acumulador.aplicativos.into_iter().map(|((aplicativo, versao), contador)| {
-            ContadorAplicativo { aplicativo, versao, requisicoes: contador.requisicoes, aceitas: contador.aceitas, bloqueadas: contador.bloqueadas }
-        }).collect();
-        let rotas = acumulador.rotas.into_iter().map(|(rota, contador)| {
-            let media = if contador.requisicoes == 0 { 0.0 } else { contador.latencia_total_us as f64 / contador.requisicoes as f64 / 1000.0 };
-            ContadorRota { rota, requisicoes: contador.requisicoes, aceitas: contador.aceitas, bloqueadas: contador.bloqueadas, latencia_media_ms: media }
-        }).collect();
-        let status_http = acumulador.status_http.into_iter().map(|(status, total)| ContadorStatus { status, total }).collect();
-        let auditoria = acumulador.auditoria.into_iter().map(|((motivo, aplicativo, versao, status), total)| {
-            ContadorAuditoria { motivo, aplicativo, versao, status, total }
-        }).collect();
+        let aplicativos = acumulador
+            .aplicativos
+            .into_iter()
+            .map(|((aplicativo, versao), contador)| ContadorAplicativo {
+                aplicativo,
+                versao,
+                requisicoes: contador.requisicoes,
+                aceitas: contador.aceitas,
+                bloqueadas: contador.bloqueadas,
+            })
+            .collect();
+        let rotas = acumulador
+            .rotas
+            .into_iter()
+            .map(|(rota, contador)| {
+                let media = if contador.requisicoes == 0 {
+                    0.0
+                } else {
+                    contador.latencia_total_us as f64 / contador.requisicoes as f64 / 1000.0
+                };
+                ContadorRota {
+                    rota,
+                    requisicoes: contador.requisicoes,
+                    aceitas: contador.aceitas,
+                    bloqueadas: contador.bloqueadas,
+                    latencia_media_ms: media,
+                }
+            })
+            .collect();
+        let status_http = acumulador
+            .status_http
+            .into_iter()
+            .map(|(status, total)| ContadorStatus { status, total })
+            .collect();
+        let auditoria = acumulador
+            .auditoria
+            .into_iter()
+            .map(|((motivo, aplicativo, versao, status), total)| ContadorAuditoria {
+                motivo,
+                aplicativo,
+                versao,
+                status,
+                total,
+            })
+            .collect();
 
         ResumoTelemetria {
             id: Uuid::new_v4().to_string(),
@@ -402,7 +452,12 @@ impl ServicoTelemetria {
     }
 
     pub async fn consultar_resumos(&self, limite: i64) -> Result<Vec<ResumoTelemetria>, String> {
-        let mut cursor = self.resumos.find(doc! {}).sort(doc! { "gerado_em": -1 }).limit(limite.clamp(1, 1440)).await
+        let mut cursor = self
+            .resumos
+            .find(doc! {})
+            .sort(doc! { "gerado_em": -1 })
+            .limit(limite.clamp(1, 1440))
+            .await
             .map_err(|erro| format!("Falha ao consultar telemetria: {erro}"))?;
         let mut resultados = Vec::new();
         while let Some(resumo) = cursor.try_next().await.map_err(|erro| format!("Falha ao ler telemetria: {erro}"))? {
@@ -455,7 +510,10 @@ impl ServicoTelemetria {
 
     pub async fn consultar_aplicativos(&self) -> Result<Vec<EstadoAplicativo>, String> {
         let agora = agora();
-        let mut cursor = self.batimentos.find(doc! { "expira_em_data": { "$gt": DateTime::from_millis(agora.saturating_mul(1000)) } }).await
+        let mut cursor = self
+            .batimentos
+            .find(doc! { "expira_em_data": { "$gt": DateTime::from_millis(agora.saturating_mul(1000)) } })
+            .await
             .map_err(|erro| format!("Falha ao consultar heartbeats: {erro}"))?;
         let mut resultados = Vec::new();
         while let Some(item) = cursor.try_next().await.map_err(|erro| format!("Falha ao ler heartbeats: {erro}"))? {
