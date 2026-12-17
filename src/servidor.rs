@@ -161,7 +161,10 @@ struct RespostaChavePublicaServidor {
 }
 
 async fn consultar_perfil_criptografico(State(estado): State<EstadoAplicacao>) -> Json<crate::criptografia::PerfilCriptografico> {
-    Json(crate::criptografia::consultar_perfil(estado.configuracao.chave_privada_servidor.is_some()))
+    Json(crate::criptografia::consultar_perfil(
+        estado.configuracao.chave_privada_servidor.is_some(),
+        estado.configuracao.aceitar_assinatura_legada,
+    ))
 }
 
 async fn consultar_chave_publica_servidor(
