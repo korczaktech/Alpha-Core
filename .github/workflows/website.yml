@@ -29,13 +29,13 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Configurar GitHub Pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@v6
 
       - name: Preparar arquivos do site
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           path: website
 
       - name: Publicar website
         id: publicacao
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
