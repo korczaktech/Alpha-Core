@@ -430,8 +430,18 @@ mod testes {
         assert!(chaves.iter().any(|chave| chave.identificador == "instalacao-02" && chave.estado == "ativa"));
 
         let servico_reiniciado = ServicoIdentidades::conectar(&cliente, &configuracao).await.unwrap();
-        assert!(servico_reiniciado.validar_assinatura("acta", "instalacao-01", &assinatura_antiga, conteudo).await.is_err());
-        assert!(servico_reiniciado.validar_assinatura("acta", "instalacao-02", &assinatura_nova, conteudo).await.is_ok());
+        assert!(
+            servico_reiniciado
+                .validar_assinatura("acta", "instalacao-01", &assinatura_antiga, conteudo)
+                .await
+                .is_err()
+        );
+        assert!(
+            servico_reiniciado
+                .validar_assinatura("acta", "instalacao-02", &assinatura_nova, conteudo)
+                .await
+                .is_ok()
+        );
 
         cliente.database(&nome_banco).drop().await.unwrap();
     }
