@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
-use ed25519_dalek::{Signature, Verifier};
+use ed25519_dalek::Signature;
 use jsonwebtoken::{decode, Algorithm, DecodingKey, Validation};
 use sha2::{Digest, Sha256};
 
@@ -51,7 +51,7 @@ pub fn validar_assinatura(
         .map_err(|_| "Assinatura com tamanho invalido".to_owned())?;
 
     chave
-        .verify(conteudo_assinado, &assinatura)
+        .verify_strict(conteudo_assinado, &assinatura)
         .map_err(|_| "Assinatura nao confere".to_owned())
 }
 
