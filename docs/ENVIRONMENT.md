@@ -5,6 +5,8 @@
 | Variável | Obrigatória | Uso |
 |---|---|---|
 | CHAVE_TOKEN | Sim | Segredo de validação dos JWT, mínimo 32 bytes |
+| MONGODB_URI | Sim | URI TLS do cluster MongoDB Atlas |
+| MONGODB_BANCO | Não | Banco utilizado pelo núcleo; padrão alpha_core |
 | VERSOES_APLICATIVOS | Sim | Lista JSON de versões permitidas por aplicativo |
 | CHAVES_PUBLICAS_APLICATIVOS | Sim | Chaves públicas Ed25519 por aplicativo e instalação |
 | BIND_ADDR | Não | Endereço de escuta, padrão 0.0.0.0:10000 |
@@ -51,10 +53,10 @@ A chave privada não deve ser enviada ao GitHub nem configurada no Render. O seg
 
 ## MongoDB Atlas
 
-A conexão será implementada posteriormente. Na configuração do Atlas, usar usuário de banco dedicado, permissões mínimas, TLS e regras de rede restritivas compatíveis com a hospedagem. A URI real deve existir somente no ambiente de execução.
+O barramento utiliza MongoDB Atlas para persistir eventos e inscrições. Configure MONGODB_URI com a URI TLS do cluster e MONGODB_BANCO com o nome do banco. Use usuário dedicado com permissões mínimas sobre esse banco e libere somente o acesso de rede necessário ao Render. A URI real deve existir somente no ambiente de execução.
 
 ## Render
 
-O render.yaml e o Dockerfile preparam o serviço HTTP para implantação. Antes de implantar, configure CHAVE_TOKEN, VERSOES_APLICATIVOS e CHAVES_PUBLICAS_APLICATIVOS no ambiente do serviço.
+O render.yaml e o Dockerfile preparam o serviço HTTP para implantação. Antes de implantar, configure CHAVE_TOKEN, MONGODB_URI, VERSOES_APLICATIVOS e CHAVES_PUBLICAS_APLICATIVOS no ambiente do serviço.
 
 O serviço usa a rota /saude para health check. O cabeçalho CF-Connecting-IP só é considerado quando CONFIAR_IP_ENCAMINHADO estiver habilitado e o tráfego chegar pela borda confiável da hospedagem. Não use X-Forwarded-For como fonte única de IP para decisões de segurança.
