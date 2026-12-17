@@ -26,6 +26,24 @@ pub async fn executar() -> Result<(), String> {
         .init();
 
     let endereco = configuracao.endereco;
+    let aplicacao = construir_aplicacao(configuracao);
+
+    let ouvinte = tokio::net::TcpListener::bind(endereco)
+        .await
+        .map_err(|erro| format!("Nao foi possivel abrir {endereco}: {erro}"))?;
+
+    tracing::info!(endereco = %endereco, "Alpha Core iniciado");
+
+    axum::serve(
+        ouvinte,
+        aplicacao.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(aguardar_encerramento())
+    .await
+    .map_err(|erro| format!("Falha no servidor HTTP: {erro}"))
+}
+
+fn construir_aplicacao(configuracao: Configuracao) -> Router {
     let tamanho_maximo = configuracao.tamanho_maximo_corpo;
     let origens = configuracao.origens_permitidas.clone();
     let estado = EstadoAplicacao::novo(configuracao);
@@ -36,7 +54,7 @@ pub async fn executar() -> Result<(), String> {
             estado.clone(),
             validar_requisicao,
         ))
-        .with_state(estado.clone());
+        .with_state(estado);
 
     let cors = CorsLayer::new()
         .allow_origin(AllowOrigin::list(origens))
@@ -53,26 +71,12 @@ pub async fn executar() -> Result<(), String> {
         ])
         .max_age(std::time::Duration::from_secs(600));
 
-    let aplicacao = Router::new()
+    Router::new()
         .route("/saude", get(consultar_saude))
         .merge(rotas_protegidas)
         .layer(axum::extract::DefaultBodyLimit::max(tamanho_maximo))
         .layer(cors)
-        .layer(TraceLayer::new_for_http());
-
-    let ouvinte = tokio::net::TcpListener::bind(endereco)
-        .await
-        .map_err(|erro| format!("Nao foi possivel abrir {endereco}: {erro}"))?;
-
-    tracing::info!(endereco = %endereco, "Alpha Core iniciado");
-
-    axum::serve(
-        ouvinte,
-        aplicacao.into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .with_graceful_shutdown(aguardar_encerramento())
-    .await
-    .map_err(|erro| format!("Falha no servidor HTTP: {erro}"))
+        .layer(TraceLayer::new_for_http())
 }
 
 async fn consultar_saude() -> Json<RespostaSaude> {
@@ -103,7 +107,100 @@ async fn aguardar_encerramento() {
 #[cfg(test)]
 mod testes {
     use super::*;
-    use http::HeaderValue;
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use base64::engine::general_purpose::STANDARD;
+    use base64::Engine;
+    use ed25519_dalek::{Signer, SigningKey};
+    use jsonwebtoken::{encode, Algorithm, EncodingKey, Header};
+    use std::collections::HashMap;
+    use std::time::{SystemTime, UNIX_EPOCH};
+    use tower::ServiceExt;
+
+    use crate::modelos::DadosToken;
+    use crate::seguranca::montar_conteudo_assinado;
+
+    fn configuracao_teste() -> (Configuracao, SigningKey) {
+        let chave = SigningKey::from_bytes(&[21_u8; 32]);
+        let mut chaves = HashMap::new();
+        chaves.insert("instalacao-1".to_owned(), chave.verifying_key());
+
+        let mut chaves_aplicativos = HashMap::new();
+        chaves_aplicativos.insert("acta".to_owned(), chaves);
+
+        let mut versoes_aplicativos = HashMap::new();
+        versoes_aplicativos.insert("acta".to_owned(), vec!["1.0.0".to_owned()]);
+
+        let configuracao = Configuracao {
+            endereco: "127.0.0.1:8080".parse().unwrap(),
+            nivel_log: "info".to_owned(),
+            confiar_ip_encaminhado: false,
+            segredo_token: b"segredo-de-teste-com-mais-de-32-bytes".to_vec(),
+            emissor_token: "korczaktech".to_owned(),
+            audiencia_token: "alpha-core".to_owned(),
+            versoes_aplicativos,
+            chaves_aplicativos,
+            origens_permitidas: Vec::new(),
+            limite_por_ip: 100,
+            limite_por_conta: 50,
+            janela_limite_segundos: 60,
+            tamanho_maximo_corpo: 65_536,
+            tolerancia_assinatura_segundos: 300,
+        };
+
+        (configuracao, chave)
+    }
+
+    fn criar_requisicao_assinada(chave: &SigningKey, segredo: &[u8]) -> Request<Body> {
+        criar_requisicao_assinada_com_nonce(chave, segredo, "identificador-unico-001")
+    }
+
+    fn criar_requisicao_assinada_com_nonce(
+        chave: &SigningKey,
+        segredo: &[u8],
+        nonce: &str,
+    ) -> Request<Body> {
+        let agora = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+        let data = agora.to_string();
+        let corpo = b"{}".to_vec();
+        let dados = DadosToken {
+            sujeito: "conta-teste".to_owned(),
+            aplicativo: "acta".to_owned(),
+            identificador_chave: "instalacao-1".to_owned(),
+            permissoes: vec!["gateway:acessar".to_owned()],
+            expira_em: agora + 300,
+            emissor: "korczaktech".to_owned(),
+            audiencia: "alpha-core".to_owned(),
+        };
+        let token = encode(
+            &Header::new(Algorithm::HS256),
+            &dados,
+            &EncodingKey::from_secret(segredo),
+        )
+        .unwrap();
+        let conteudo = montar_conteudo_assinado(
+            "POST",
+            "/api/v1/gateway/verificar",
+            &data,
+            nonce,
+            &token,
+            &corpo,
+        );
+        let assinatura = STANDARD.encode(chave.sign(&conteudo).to_bytes());
+
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/gateway/verificar")
+            .header("authorization", format!("Bearer {token}"))
+            .header("x-aplicativo", "acta")
+            .header("x-versao-aplicativo", "1.0.0")
+            .header("x-chave-id", "instalacao-1")
+            .header("x-data-assinatura", data)
+            .header("x-nonce", nonce)
+            .header("x-assinatura", assinatura)
+            .body(Body::from(corpo))
+            .unwrap()
+    }
 
     #[tokio::test]
     async fn rota_de_saude_informa_versao() {
@@ -111,6 +208,53 @@ mod testes {
         assert_eq!(resposta.0.servico, "alpha-core");
         assert_eq!(resposta.0.estado, "operacional");
         assert!(!resposta.0.versao.is_empty());
+    }
+
+    #[tokio::test]
+    async fn bloqueia_versao_antiga_com_codigo_426() {
+        let (configuracao, _) = configuracao_teste();
+        let aplicacao = construir_aplicacao(configuracao);
+        let requisicao = Request::builder()
+            .method("POST")
+            .uri("/api/v1/gateway/verificar")
+            .header("x-aplicativo", "acta")
+            .header("x-versao-aplicativo", "0.9.0")
+            .body(Body::empty())
+            .unwrap();
+
+        let resposta = aplicacao.oneshot(requisicao).await.unwrap();
+        assert_eq!(resposta.status(), StatusCode::UPGRADE_REQUIRED);
+    }
+
+    #[tokio::test]
+    async fn bloqueia_requisicao_sem_token() {
+        let (configuracao, _) = configuracao_teste();
+        let aplicacao = construir_aplicacao(configuracao);
+        let requisicao = Request::builder()
+            .method("POST")
+            .uri("/api/v1/gateway/verificar")
+            .header("x-aplicativo", "acta")
+            .header("x-versao-aplicativo", "1.0.0")
+            .body(Body::empty())
+            .unwrap();
+
+        let resposta = aplicacao.oneshot(requisicao).await.unwrap();
+        assert_eq!(resposta.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn autoriza_requisicao_assinada_e_bloqueia_repeticao() {
+        let (configuracao, chave) = configuracao_teste();
+        let segredo = configuracao.segredo_token.clone();
+        let aplicacao = construir_aplicacao(configuracao);
+        let primeira = criar_requisicao_assinada(&chave, &segredo);
+        let segunda = criar_requisicao_assinada_com_nonce(&chave, &segredo, "identificador-unico-001");
+
+        let primeira_resposta = aplicacao.clone().oneshot(primeira).await.unwrap();
+        assert_eq!(primeira_resposta.status(), StatusCode::OK);
+
+        let segunda_resposta = aplicacao.oneshot(segunda).await.unwrap();
+        assert_eq!(segunda_resposta.status(), StatusCode::CONFLICT);
     }
 
     #[test]
