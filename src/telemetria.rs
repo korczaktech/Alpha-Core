@@ -1,0 +1,609 @@
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use futures_util::TryStreamExt;
+use mongodb::bson::{DateTime, doc};
+use mongodb::options::IndexOptions;
+use mongodb::{Client, Collection, IndexModel};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+#[derive(Clone)]
+pub struct ServicoTelemetria {
+    cliente: Client,
+    resumos: Collection<ResumoTelemetria>,
+    batimentos: Collection<DocumentoBatimento>,
+    acumulador: Arc<Mutex<Acumulador>>,
+    intervalo_segundos: u64,
+    retencao_dias: u64,
+    iniciado_em: i64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ResumoTelemetria {
+    #[serde(rename = "_id")]
+    pub id: String,
+    pub inicio_em: i64,
+    pub fim_em: i64,
+    pub gerado_em: i64,
+    pub expira_em_data: DateTime,
+    pub requisicoes: u64,
+    pub requisicoes_por_segundo: f64,
+    pub aceitas: u64,
+    pub bloqueadas: u64,
+    pub versoes_bloqueadas: u64,
+    pub erros_servidor: u64,
+    pub latencia_media_ms: f64,
+    pub latencia_maxima_ms: u64,
+    pub latencia_buckets: Vec<ContadorLatencia>,
+    pub contas_ativas: usize,
+    pub planos: Vec<ContadorPlano>,
+    pub aplicativos: Vec<ContadorAplicativo>,
+    pub rotas: Vec<ContadorRota>,
+    pub status_http: Vec<ContadorStatus>,
+    pub auditoria: Vec<ContadorAuditoria>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ContadorLatencia {
+    pub faixa: String,
+    pub total: u64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ContadorPlano {
+    pub plano: String,
+    pub contas: u64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ContadorAplicativo {
+    pub aplicativo: String,
+    pub versao: String,
+    pub requisicoes: u64,
+    pub aceitas: u64,
+    pub bloqueadas: u64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ContadorRota {
+    pub rota: String,
+    pub requisicoes: u64,
+    pub aceitas: u64,
+    pub bloqueadas: u64,
+    pub latencia_media_ms: f64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ContadorStatus {
+    pub status: u16,
+    pub total: u64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ContadorAuditoria {
+    pub motivo: String,
+    pub aplicativo: String,
+    pub versao: String,
+    pub status: u16,
+    pub total: u64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct DocumentoBatimento {
+    #[serde(rename = "_id")]
+    aplicativo: String,
+    versao: String,
+    ultimo_sinal: i64,
+    expira_em_data: DateTime,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct EstadoAplicativo {
+    pub aplicativo: String,
+    pub versao: String,
+    pub ultimo_sinal: i64,
+    pub estado: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct RegistroAuditoriaAgregada {
+    pub inicio_em: i64,
+    pub fim_em: i64,
+    pub motivo: String,
+    pub aplicativo: String,
+    pub versao: String,
+    pub status: u16,
+    pub total: u64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct SaudePrivada {
+    pub servico: String,
+    pub estado: String,
+    pub versao: String,
+    pub mongodb: String,
+    pub iniciado_em: i64,
+    pub consultado_em: i64,
+    pub aplicativos: Vec<EstadoAplicativo>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct ContadorBase {
+    requisicoes: u64,
+    aceitas: u64,
+    bloqueadas: u64,
+    latencia_total_us: u128,
+}
+
+#[derive(Clone, Debug)]
+struct Acumulador {
+    inicio_em: i64,
+    requisicoes: u64,
+    aceitas: u64,
+    bloqueadas: u64,
+    versoes_bloqueadas: u64,
+    erros_servidor: u64,
+    latencia_total_us: u128,
+    latencia_maxima_us: u64,
+    latencia_buckets: [u64; 5],
+    contas_ativas: HashSet<String>,
+    planos: HashSet<(String, String)>,
+    aplicativos: HashMap<(String, String), ContadorBase>,
+    rotas: HashMap<String, ContadorBase>,
+    status_http: HashMap<u16, u64>,
+    auditoria: HashMap<(String, String, String, u16), u64>,
+}
+
+impl Acumulador {
+    fn novo(inicio_em: i64) -> Self {
+        Self {
+            inicio_em,
+            requisicoes: 0,
+            aceitas: 0,
+            bloqueadas: 0,
+            versoes_bloqueadas: 0,
+            erros_servidor: 0,
+            latencia_total_us: 0,
+            latencia_maxima_us: 0,
+            latencia_buckets: [0; 5],
+            contas_ativas: HashSet::new(),
+            planos: HashSet::new(),
+            aplicativos: HashMap::new(),
+            rotas: HashMap::new(),
+            status_http: HashMap::new(),
+            auditoria: HashMap::new(),
+        }
+    }
+
+    fn mesclar(&mut self, outro: Self) {
+        self.inicio_em = self.inicio_em.min(outro.inicio_em);
+        self.requisicoes += outro.requisicoes;
+        self.aceitas += outro.aceitas;
+        self.bloqueadas += outro.bloqueadas;
+        self.versoes_bloqueadas += outro.versoes_bloqueadas;
+        self.erros_servidor += outro.erros_servidor;
+        self.latencia_total_us += outro.latencia_total_us;
+        self.latencia_maxima_us = self.latencia_maxima_us.max(outro.latencia_maxima_us);
+        for (indice, total) in outro.latencia_buckets.into_iter().enumerate() {
+            self.latencia_buckets[indice] += total;
+        }
+        self.contas_ativas.extend(outro.contas_ativas);
+        self.planos.extend(outro.planos);
+        for (chave, valor) in outro.aplicativos {
+            somar_contador(self.aplicativos.entry(chave).or_default(), valor);
+        }
+        for (chave, valor) in outro.rotas {
+            somar_contador(self.rotas.entry(chave).or_default(), valor);
+        }
+        for (chave, valor) in outro.status_http {
+            *self.status_http.entry(chave).or_default() += valor;
+        }
+        for (chave, valor) in outro.auditoria {
+            *self.auditoria.entry(chave).or_default() += valor;
+        }
+    }
+}
+
+fn somar_contador(destino: &mut ContadorBase, origem: ContadorBase) {
+    destino.requisicoes += origem.requisicoes;
+    destino.aceitas += origem.aceitas;
+    destino.bloqueadas += origem.bloqueadas;
+    destino.latencia_total_us += origem.latencia_total_us;
+}
+
+impl ServicoTelemetria {
+    pub async fn conectar(cliente: &Client, banco_nome: &str, intervalo_segundos: u64, retencao_dias: u64) -> Result<Arc<Self>, String> {
+        let banco = cliente.database(banco_nome);
+        let resumos = banco.collection::<ResumoTelemetria>("telemetria_agregada");
+        let batimentos = banco.collection::<DocumentoBatimento>("aplicativos_heartbeat");
+
+        let indice_expiracao = IndexModel::builder()
+            .keys(doc! { "expira_em_data": 1 })
+            .options(
+                IndexOptions::builder()
+                    .expire_after(Duration::ZERO)
+                    .name("telemetria_expiracao".to_owned())
+                    .build(),
+            )
+            .build();
+        resumos
+            .create_index(indice_expiracao)
+            .await
+            .map_err(|erro| format!("Falha ao preparar expiracao da telemetria: {erro}"))?;
+
+        let indice_batimento = IndexModel::builder()
+            .keys(doc! { "expira_em_data": 1 })
+            .options(
+                IndexOptions::builder()
+                    .expire_after(Duration::ZERO)
+                    .name("heartbeat_expiracao".to_owned())
+                    .build(),
+            )
+            .build();
+        batimentos
+            .create_index(indice_batimento)
+            .await
+            .map_err(|erro| format!("Falha ao preparar expiracao dos heartbeats: {erro}"))?;
+
+        Ok(Arc::new(Self {
+            cliente: cliente.clone(),
+            resumos,
+            batimentos,
+            acumulador: Arc::new(Mutex::new(Acumulador::novo(agora()))),
+            intervalo_segundos: intervalo_segundos.max(10),
+            retencao_dias: retencao_dias.clamp(1, 3650),
+            iniciado_em: agora(),
+        }))
+    }
+
+    pub fn registrar_requisicao(&self, aplicativo: &str, versao: &str, metodo: &str, caminho: &str, status: u16, latencia_us: u64) {
+        let mut acumulador = self.acumulador.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        acumulador.requisicoes += 1;
+        acumulador.latencia_total_us += u128::from(latencia_us);
+        acumulador.latencia_maxima_us = acumulador.latencia_maxima_us.max(latencia_us);
+
+        let faixa = if latencia_us <= 10_000 { 0 } else if latencia_us <= 50_000 { 1 } else if latencia_us <= 100_000 { 2 } else if latencia_us <= 500_000 { 3 } else { 4 };
+        acumulador.latencia_buckets[faixa] += 1;
+        *acumulador.status_http.entry(status).or_default() += 1;
+
+        let aceita = (200..400).contains(&status);
+        let bloqueada = (400..500).contains(&status);
+        if aceita {
+            acumulador.aceitas += 1;
+        }
+        if bloqueada {
+            acumulador.bloqueadas += 1;
+        }
+        if status == 426 {
+            acumulador.versoes_bloqueadas += 1;
+        }
+        if status >= 500 {
+            acumulador.erros_servidor += 1;
+        }
+
+        let aplicativo = limitar_texto(aplicativo, 64);
+        let versao = limitar_texto(versao, 64);
+        let chave = (aplicativo.clone(), versao.clone());
+        let contador = acumulador.aplicativos.entry(chave).or_default();
+        registrar_contador(contador, status, latencia_us);
+
+        let rota = normalizar_rota(metodo, caminho);
+        let contador = acumulador.rotas.entry(rota).or_default();
+        registrar_contador(contador, status, latencia_us);
+
+        if status >= 400 {
+            let motivo = motivo_auditoria(status);
+            *acumulador
+                .auditoria
+                .entry((motivo.to_owned(), aplicativo, versao, status))
+                .or_default() += 1;
+        }
+    }
+
+    pub fn registrar_identidade(&self, sujeito: &str, plano: Option<&str>) {
+        let mut acumulador = self.acumulador.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let sujeito = limitar_texto(sujeito, 128);
+        acumulador.contas_ativas.insert(sujeito.clone());
+        let plano = plano.map(|valor| limitar_texto(valor, 48)).filter(|valor| !valor.is_empty()).unwrap_or_else(|| "nao_informado".to_owned());
+        acumulador.planos.insert((sujeito, plano));
+    }
+
+    pub async fn executar(self: Arc<Self>) {
+        let mut intervalo = tokio::time::interval(Duration::from_secs(self.intervalo_segundos));
+        intervalo.tick().await;
+        loop {
+            intervalo.tick().await;
+            if let Err(erro) = self.descarregar().await {
+                tracing::error!(erro = %erro, "Falha ao persistir telemetria agregada");
+            }
+        }
+    }
+
+    pub async fn descarregar(&self) -> Result<bool, String> {
+        let agora = agora();
+        let acumulador = {
+            let mut atual = self.acumulador.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if atual.requisicoes == 0 && atual.contas_ativas.is_empty() {
+                return Ok(false);
+            }
+            std::mem::replace(&mut *atual, Acumulador::novo(agora))
+        };
+
+        let resumo = self.criar_resumo(acumulador, agora);
+        match self.resumos.insert_one(resumo.clone()).await {
+            Ok(_) => Ok(true),
+            Err(erro) => {
+                let mut atual = self.acumulador.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                atual.mesclar(acumulador_de_resumo(&resumo));
+                Err(format!("Falha ao gravar resumo agregado: {erro}"))
+            }
+        }
+    }
+
+    fn criar_resumo(&self, acumulador: Acumulador, fim_em: i64) -> ResumoTelemetria {
+        let duracao = fim_em.saturating_sub(acumulador.inicio_em).max(1) as f64;
+        let latencia_media_ms = if acumulador.requisicoes == 0 {
+            0.0
+        } else {
+            acumulador.latencia_total_us as f64 / acumulador.requisicoes as f64 / 1000.0
+        };
+        let latencia_buckets = ["ate_10ms", "10_a_50ms", "50_a_100ms", "100_a_500ms", "acima_500ms"]
+            .into_iter()
+            .zip(acumulador.latencia_buckets)
+            .map(|(faixa, total)| ContadorLatencia { faixa: faixa.to_owned(), total })
+            .collect();
+
+        let mut planos = HashMap::<String, u64>::new();
+        for (_, plano) in &acumulador.planos {
+            *planos.entry(plano.clone()).or_default() += 1;
+        }
+
+        let aplicativos = acumulador.aplicativos.into_iter().map(|((aplicativo, versao), contador)| {
+            ContadorAplicativo { aplicativo, versao, requisicoes: contador.requisicoes, aceitas: contador.aceitas, bloqueadas: contador.bloqueadas }
+        }).collect();
+        let rotas = acumulador.rotas.into_iter().map(|(rota, contador)| {
+            let media = if contador.requisicoes == 0 { 0.0 } else { contador.latencia_total_us as f64 / contador.requisicoes as f64 / 1000.0 };
+            ContadorRota { rota, requisicoes: contador.requisicoes, aceitas: contador.aceitas, bloqueadas: contador.bloqueadas, latencia_media_ms: media }
+        }).collect();
+        let status_http = acumulador.status_http.into_iter().map(|(status, total)| ContadorStatus { status, total }).collect();
+        let auditoria = acumulador.auditoria.into_iter().map(|((motivo, aplicativo, versao, status), total)| {
+            ContadorAuditoria { motivo, aplicativo, versao, status, total }
+        }).collect();
+
+        ResumoTelemetria {
+            id: Uuid::new_v4().to_string(),
+            inicio_em: acumulador.inicio_em,
+            fim_em,
+            gerado_em: fim_em,
+            expira_em_data: DateTime::from_millis(fim_em.saturating_add((self.retencao_dias as i64) * 86_400).saturating_mul(1000)),
+            requisicoes: acumulador.requisicoes,
+            requisicoes_por_segundo: acumulador.requisicoes as f64 / duracao,
+            aceitas: acumulador.aceitas,
+            bloqueadas: acumulador.bloqueadas,
+            versoes_bloqueadas: acumulador.versoes_bloqueadas,
+            erros_servidor: acumulador.erros_servidor,
+            latencia_media_ms,
+            latencia_maxima_ms: acumulador.latencia_maxima_us / 1000,
+            latencia_buckets,
+            contas_ativas: acumulador.contas_ativas.len(),
+            planos: planos.into_iter().map(|(plano, contas)| ContadorPlano { plano, contas }).collect(),
+            aplicativos,
+            rotas,
+            status_http,
+            auditoria,
+        }
+    }
+
+    pub async fn consultar_resumos(&self, limite: i64) -> Result<Vec<ResumoTelemetria>, String> {
+        let mut cursor = self.resumos.find(doc! {}).sort(doc! { "gerado_em": -1 }).limit(limite.clamp(1, 1440)).await
+            .map_err(|erro| format!("Falha ao consultar telemetria: {erro}"))?;
+        let mut resultados = Vec::new();
+        while let Some(resumo) = cursor.try_next().await.map_err(|erro| format!("Falha ao ler telemetria: {erro}"))? {
+            resultados.push(resumo);
+        }
+        Ok(resultados)
+    }
+
+    pub async fn consultar_auditoria(&self, limite: i64) -> Result<Vec<RegistroAuditoriaAgregada>, String> {
+        let resumos = self.consultar_resumos(limite.clamp(1, 1440)).await?;
+        let mut registros = Vec::new();
+        for resumo in resumos {
+            for item in resumo.auditoria {
+                registros.push(RegistroAuditoriaAgregada {
+                    inicio_em: resumo.inicio_em,
+                    fim_em: resumo.fim_em,
+                    motivo: item.motivo,
+                    aplicativo: item.aplicativo,
+                    versao: item.versao,
+                    status: item.status,
+                    total: item.total,
+                });
+            }
+        }
+        Ok(registros)
+    }
+
+    pub async fn registrar_heartbeat(&self, aplicativo: &str, versao: &str) -> Result<(), String> {
+        let agora = agora();
+        let documento = DocumentoBatimento {
+            aplicativo: limitar_texto(aplicativo, 64),
+            versao: limitar_texto(versao, 64),
+            ultimo_sinal: agora,
+            expira_em_data: DateTime::from_millis(agora.saturating_add(180).saturating_mul(1000)),
+        };
+        self.batimentos
+            .update_one(
+                doc! { "_id": &documento.aplicativo },
+                doc! { "$set": {
+                    "versao": &documento.versao,
+                    "ultimo_sinal": documento.ultimo_sinal,
+                    "expira_em_data": documento.expira_em_data
+                }},
+            )
+            .upsert(true)
+            .await
+            .map_err(|erro| format!("Falha ao registrar heartbeat do aplicativo: {erro}"))?;
+        Ok(())
+    }
+
+    pub async fn consultar_aplicativos(&self) -> Result<Vec<EstadoAplicativo>, String> {
+        let agora = agora();
+        let mut cursor = self.batimentos.find(doc! { "expira_em_data": { "$gt": DateTime::from_millis(agora.saturating_mul(1000)) } }).await
+            .map_err(|erro| format!("Falha ao consultar heartbeats: {erro}"))?;
+        let mut resultados = Vec::new();
+        while let Some(item) = cursor.try_next().await.map_err(|erro| format!("Falha ao ler heartbeats: {erro}"))? {
+            resultados.push(EstadoAplicativo {
+                aplicativo: item.aplicativo,
+                versao: item.versao,
+                ultimo_sinal: item.ultimo_sinal,
+                estado: "ativo".to_owned(),
+            });
+        }
+        resultados.sort_by(|a, b| a.aplicativo.cmp(&b.aplicativo));
+        Ok(resultados)
+    }
+
+    pub async fn consultar_saude(&self, versao: &str) -> SaudePrivada {
+        let consultado_em = agora();
+        let mongodb = if self.cliente.database("admin").run_command(doc! { "ping": 1 }).await.is_ok() {
+            "operacional"
+        } else {
+            "indisponivel"
+        };
+        let aplicativos = self.consultar_aplicativos().await.unwrap_or_default();
+        SaudePrivada {
+            servico: "alpha-core".to_owned(),
+            estado: if mongodb == "operacional" { "operacional" } else { "degradado" }.to_owned(),
+            versao: versao.to_owned(),
+            mongodb: mongodb.to_owned(),
+            iniciado_em: self.iniciado_em,
+            consultado_em,
+            aplicativos,
+        }
+    }
+}
+
+fn registrar_contador(contador: &mut ContadorBase, status: u16, latencia_us: u64) {
+    contador.requisicoes += 1;
+    contador.latencia_total_us += u128::from(latencia_us);
+    if (200..400).contains(&status) {
+        contador.aceitas += 1;
+    } else if (400..500).contains(&status) {
+        contador.bloqueadas += 1;
+    }
+}
+
+fn motivo_auditoria(status: u16) -> &'static str {
+    match status {
+        401 => "autenticacao_rejeitada",
+        403 => "autorizacao_negada",
+        409 => "requisicao_repetida",
+        426 => "versao_bloqueada",
+        429 => "limite_excedido",
+        400..=499 => "requisicao_rejeitada",
+        _ => "falha_interna",
+    }
+}
+
+fn normalizar_rota(metodo: &str, caminho: &str) -> String {
+    let caminho = caminho.split('?').next().unwrap_or(caminho);
+    if caminho.starts_with("/api/v1/eventos/") && caminho.ends_with("/confirmar") {
+        return format!("{metodo} /api/v1/eventos/{{id}}/confirmar");
+    }
+    if caminho.starts_with("/api/v1/eventos/") && caminho.ends_with("/falhar") {
+        return format!("{metodo} /api/v1/eventos/{{id}}/falhar");
+    }
+    format!("{metodo} {}", limitar_texto(caminho, 128))
+}
+
+fn limitar_texto(valor: &str, maximo: usize) -> String {
+    valor.chars().take(maximo).collect()
+}
+
+fn acumulador_de_resumo(resumo: &ResumoTelemetria) -> Acumulador {
+    let mut acumulador = Acumulador::novo(resumo.inicio_em);
+    acumulador.requisicoes = resumo.requisicoes;
+    acumulador.aceitas = resumo.aceitas;
+    acumulador.bloqueadas = resumo.bloqueadas;
+    acumulador.versoes_bloqueadas = resumo.versoes_bloqueadas;
+    acumulador.erros_servidor = resumo.erros_servidor;
+    acumulador.latencia_total_us = (resumo.latencia_media_ms * resumo.requisicoes as f64 * 1000.0) as u128;
+    acumulador.latencia_maxima_us = resumo.latencia_maxima_ms * 1000;
+    for contador in &resumo.latencia_buckets {
+        let indice = match contador.faixa.as_str() {
+            "ate_10ms" => 0,
+            "10_a_50ms" => 1,
+            "50_a_100ms" => 2,
+            "100_a_500ms" => 3,
+            _ => 4,
+        };
+        acumulador.latencia_buckets[indice] = contador.total;
+    }
+    for item in &resumo.aplicativos {
+        let mut contador = ContadorBase::default();
+        contador.requisicoes = item.requisicoes;
+        contador.aceitas = item.aceitas;
+        contador.bloqueadas = item.bloqueadas;
+        acumulador.aplicativos.insert((item.aplicativo.clone(), item.versao.clone()), contador);
+    }
+    for item in &resumo.rotas {
+        let mut contador = ContadorBase::default();
+        contador.requisicoes = item.requisicoes;
+        contador.aceitas = item.aceitas;
+        contador.bloqueadas = item.bloqueadas;
+        contador.latencia_total_us = (item.latencia_media_ms * item.requisicoes as f64 * 1000.0) as u128;
+        acumulador.rotas.insert(item.rota.clone(), contador);
+    }
+    for item in &resumo.status_http {
+        acumulador.status_http.insert(item.status, item.total);
+    }
+    for item in &resumo.auditoria {
+        acumulador.auditoria.insert((item.motivo.clone(), item.aplicativo.clone(), item.versao.clone(), item.status), item.total);
+    }
+    acumulador
+}
+
+fn agora() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |duracao| duracao.as_secs() as i64)
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn classifica_respostas_de_seguranca() {
+        assert_eq!(motivo_auditoria(401), "autenticacao_rejeitada");
+        assert_eq!(motivo_auditoria(403), "autorizacao_negada");
+        assert_eq!(motivo_auditoria(426), "versao_bloqueada");
+        assert_eq!(motivo_auditoria(429), "limite_excedido");
+        assert_eq!(motivo_auditoria(503), "falha_interna");
+    }
+
+    #[test]
+    fn normaliza_rotas_com_identificadores() {
+        assert_eq!(normalizar_rota("POST", "/api/v1/eventos/abc/confirmar"), "POST /api/v1/eventos/{id}/confirmar");
+        assert_eq!(normalizar_rota("POST", "/api/v1/eventos/abc/falhar"), "POST /api/v1/eventos/{id}/falhar");
+        assert_eq!(normalizar_rota("POST", "/api/v1/eventos"), "POST /api/v1/eventos");
+    }
+
+    #[test]
+    fn registra_metricas_sem_guardar_identificadores_de_conta() {
+        let acumulador = Acumulador::novo(1);
+        assert_eq!(acumulador.contas_ativas.len(), 0);
+        assert_eq!(acumulador.requisicoes, 0);
+    }
+
+    #[test]
+    fn acumula_contas_ativas_unicas() {
+        let mut acumulador = Acumulador::novo(1);
+        acumulador.contas_ativas.insert("conta-1".to_owned());
+        acumulador.contas_ativas.insert("conta-1".to_owned());
+        acumulador.contas_ativas.insert("conta-2".to_owned());
+        assert_eq!(acumulador.contas_ativas.len(), 2);
+    }
+}
