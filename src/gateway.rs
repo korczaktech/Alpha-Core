@@ -352,6 +352,7 @@ async fn validar_requisicao_interna(State(estado): State<EstadoAplicacao>, requi
     partes.extensions.insert(IdentidadeAutenticada {
         sujeito: dados_token.sujeito,
         aplicativo,
+        versao,
         permissoes: dados_token.permissoes,
         plano: dados_token.plano,
     });
