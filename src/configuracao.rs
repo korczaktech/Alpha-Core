@@ -45,17 +45,21 @@ impl Configuracao {
             serde_json::from_str(&versoes_texto)
                 .map_err(|erro| format!("Arquivo VERSOES_APLICATIVOS.JSON invalido: {erro}"))?;
 
-        if versoes_aplicativos.is_empty()
-            || versoes_aplicativos
-                .values()
-                .any(|versoes| versoes.is_empty() || versoes.iter().any(|v| v.trim().is_empty()))
+        if versoes_aplicativos
+            .values()
+            .any(|versoes| versoes.is_empty() || versoes.iter().any(|v| v.trim().is_empty()))
         {
-            return Err("Cada aplicativo precisa ter pelo menos uma versao permitida".to_owned());
+            return Err("Cada aplicativo cadastrado precisa ter pelo menos uma versao permitida".to_owned());
         }
 
-        let chaves_texto = ler_obrigatoria("CHAVES_PUBLICAS_APLICATIVOS")?;
+        let chaves_texto = ler_variavel("CHAVES_PUBLICAS_APLICATIVOS", "{}")?;
+        let chaves_json = if chaves_texto.trim().is_empty() {
+            "{}"
+        } else {
+            chaves_texto.as_str()
+        };
         let chaves_codificadas: HashMap<String, HashMap<String, String>> =
-            serde_json::from_str(&chaves_texto)
+            serde_json::from_str(chaves_json)
                 .map_err(|erro| format!("CHAVES_PUBLICAS_APLICATIVOS invalido: {erro}"))?;
 
         let mut chaves_aplicativos = HashMap::new();
