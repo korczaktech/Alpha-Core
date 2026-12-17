@@ -714,14 +714,8 @@ mod testes {
 
     #[test]
     fn audita_acessos_privados_e_recusas() {
-        assert_eq!(
-            motivo_requisicao(200, "/api/v1/privado/telemetria/resumo"),
-            Some("acesso_privado_concedido")
-        );
-        assert_eq!(
-            motivo_requisicao(403, "/api/v1/privado/telemetria/resumo"),
-            Some("autorizacao_negada")
-        );
+        assert_eq!(motivo_requisicao(200, "/api/v1/privado/telemetria/resumo"), Some("acesso_privado_concedido"));
+        assert_eq!(motivo_requisicao(403, "/api/v1/privado/telemetria/resumo"), Some("autorizacao_negada"));
         assert_eq!(motivo_requisicao(200, "/api/v1/eventos"), None);
     }
 
