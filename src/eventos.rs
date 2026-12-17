@@ -183,10 +183,10 @@ impl ServicoEventos {
         if novo.dados.is_null() {
             return Err("Os dados do evento nao podem ser nulos".to_owned());
         }
-        if let Some(destino) = &novo.destinatario {
-            if destino.trim().is_empty() || destino == origem {
-                return Err("O destinatario informado e invalido".to_owned());
-            }
+        if let Some(destino) = &novo.destinatario
+            && (destino.trim().is_empty() || destino == origem)
+        {
+            return Err("O destinatario informado e invalido".to_owned());
         }
 
         let validade = novo.validade_segundos.unwrap_or(604_800).clamp(60, 2_592_000);
