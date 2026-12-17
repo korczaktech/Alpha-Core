@@ -100,6 +100,7 @@ impl ServicoEventos {
             .await
             .map_err(|erro| format!("Falha ao preparar indice de idempotencia: {erro}"))?;
 
+        let _ = eventos.drop_index("fila_eventos").await;
         let indice_fila = IndexModel::builder()
             .keys(doc! { "sujeito": 1, "destino": 1, "estado": 1, "disponivel_em": 1, "criado_em": 1 })
             .options(IndexOptions::builder().name("fila_eventos".to_owned()).build())
