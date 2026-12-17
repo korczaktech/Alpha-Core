@@ -168,8 +168,6 @@ where
     }
 }
 
-
-
 fn ler_arquivo_ou_variavel(caminho: &str, nome_variavel: &str, padrao: Option<&str>) -> Result<String, String> {
     match std::fs::read_to_string(caminho) {
         Ok(valor) if !valor.trim().is_empty() => return Ok(valor),
