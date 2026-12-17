@@ -126,7 +126,7 @@ pub fn assinar_resposta(
 ) -> Option<String> {
     let bytes = configuracao.chave_privada_servidor.as_ref()?;
     let chave = SigningKey::from_bytes(bytes);
-    let conteudo = montar_conteudo_resposta_assinada(metodo, caminho, status, nonce, corpo);
+    let conteudo = montar_conteudo_resposta_assinada(metodo, caminho, &configuracao.identificador_chave_servidor, status, nonce, corpo);
     Some(STANDARD.encode(chave.sign(&conteudo).to_bytes()))
 }
 
@@ -280,7 +280,7 @@ mod testes {
         let mut configuracao = configuracao_com_chave(&chave);
         configuracao.chave_privada_servidor = Some([13_u8; 32]);
         let corpo = br#"{"estado":"operacional"}"#;
-        let conteudo = montar_conteudo_resposta_assinada("POST", "/api/v1/eventos", 200, "nonce-1234567890", corpo);
+        let conteudo = montar_conteudo_resposta_assinada("POST", "/api/v1/eventos", "alpha-core-teste", 200, "nonce-1234567890", corpo);
         let assinatura_texto = assinar_resposta(&configuracao, "POST", "/api/v1/eventos", 200, "nonce-1234567890", corpo).unwrap();
         let assinatura = Signature::from_slice(&STANDARD.decode(assinatura_texto).unwrap()).unwrap();
         assert!(chave.verifying_key().verify_strict(&conteudo, &assinatura).is_ok());
@@ -300,7 +300,7 @@ mod testes {
             token: "token",
         };
         let requisicao = montar_conteudo_assinado(partes, b"{}");
-        let resposta = montar_conteudo_resposta_assinada("POST", "/rota", 200, "nonce", b"{}");
+        let resposta = montar_conteudo_resposta_assinada("POST", "/rota", "alpha-core-teste", 200, "nonce", b"{}");
         assert!(requisicao.starts_with(b"ALPHA-CORE-REQUEST-V1\\n"));
         assert!(resposta.starts_with(b"ALPHA-CORE-RESPONSE-V1\\n"));
         assert_ne!(requisicao, resposta);
