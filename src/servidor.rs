@@ -236,7 +236,7 @@ mod testes {
     use tower::ServiceExt;
 
     use crate::modelos::DadosToken;
-    use crate::seguranca::montar_conteudo_assinado;
+    use crate::seguranca::{PartesAssinatura, montar_conteudo_assinado};
 
     fn configuracao_teste() -> (Configuracao, SigningKey) {
         let chave = SigningKey::from_bytes(&[21_u8; 32]);
@@ -290,14 +290,16 @@ mod testes {
         };
         let token = encode(&Header::new(Algorithm::HS256), &dados, &EncodingKey::from_secret(segredo)).unwrap();
         let conteudo = montar_conteudo_assinado(
-            "POST",
-            "/api/v1/gateway/verificar",
-            "acta",
-            "1.0.0",
-            "instalacao-1",
-            &data,
-            nonce,
-            &token,
+            PartesAssinatura {
+                metodo: "POST",
+                caminho: "/api/v1/gateway/verificar",
+                aplicativo: "acta",
+                versao: "1.0.0",
+                identificador_chave: "instalacao-1",
+                data: &data,
+                nonce,
+                token: &token,
+            },
             &corpo,
         );
         let assinatura = STANDARD.encode(chave.sign(&conteudo).to_bytes());
