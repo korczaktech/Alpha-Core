@@ -132,6 +132,7 @@ async fn assinar_resposta_http(estado: &EstadoAplicacao, metodo: &str, caminho: 
         HeaderValue::from_str(&estado.configuracao.identificador_chave_servidor).unwrap_or_else(|_| HeaderValue::from_static("alpha-core")),
     );
     partes.headers.insert("x-algoritmo-servidor", HeaderValue::from_static("Ed25519"));
+    partes.headers.insert("x-versao-assinatura-servidor", HeaderValue::from_static("1"));
     Response::from_parts(partes, Body::from(bytes))
 }
 
