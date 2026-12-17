@@ -190,10 +190,11 @@ impl ServicoSincronizacao {
         }
         validar_dados(&novo.dados)?;
         validar_idempotencia(&novo.chave_idempotencia)?;
-        if let Some(destino) = &novo.destinatario
-            && (destino.trim().is_empty() || destino == origem)
-        {
-            return Err("entrada:O destinatario informado e invalido".to_owned());
+        if let Some(destino) = &novo.destinatario {
+            validar_nome(destino, "destinatario")?;
+            if destino == origem {
+                return Err("entrada:O destinatario informado e invalido".to_owned());
+            }
         }
 
         if let Some(existente) = self
