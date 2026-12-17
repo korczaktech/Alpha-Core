@@ -498,8 +498,8 @@ impl ServicoTelemetria {
     }
 
     pub async fn registrar_heartbeat(&self, aplicativo: &str, versao: &str, estado: &str) -> Result<(), String> {
-        if !matches!(estado, "operacional" | "degradado") {
-            return Err("Estado de heartbeat invalido".to_owned());
+        if !estado_heartbeat_valido(estado) {
+            return Err("entrada:Estado de heartbeat invalido".to_owned());
         }
         let agora = agora();
         let documento = DocumentoBatimento {
@@ -574,6 +574,10 @@ impl ServicoTelemetria {
             aplicativos,
         })
     }
+}
+
+fn estado_heartbeat_valido(estado: &str) -> bool {
+    matches!(estado, "operacional" | "degradado")
 }
 
 fn registrar_contador(contador: &mut ContadorBase, status: u16, latencia_us: u64) {
@@ -681,6 +685,13 @@ mod testes {
         assert_eq!(aplicativos[0].estado, "ativo");
 
         cliente.database(&banco_nome).drop().await.unwrap();
+    }
+
+    #[test]
+    fn aceita_somente_estados_de_heartbeat_conhecidos() {
+        assert!(estado_heartbeat_valido("operacional"));
+        assert!(estado_heartbeat_valido("degradado"));
+        assert!(!estado_heartbeat_valido("offline"));
     }
 
     #[test]
