@@ -19,8 +19,19 @@ pub fn validar_token(token: &str, configuracao: &Configuracao) -> Result<DadosTo
     let dados = decode::<DadosToken>(token, &DecodingKey::from_secret(&configuracao.segredo_token), &validacao)
         .map_err(|_| "Token ausente, invalido ou expirado".to_owned())?;
 
-    if dados.claims.sujeito.trim().is_empty() || dados.claims.aplicativo.trim().is_empty() {
-        return Err("Token sem identidade valida".to_owned());
+    if dados.claims.sujeito.trim().is_empty()
+        || dados.claims.aplicativo.trim().is_empty()
+        || dados.claims.identificador_chave.trim().is_empty()
+        || dados.claims.permissoes.is_empty()
+    {
+        return Err("Token sem identidade ou permissoes validas".to_owned());
+    }
+    if let Some(identificador) = &dados.claims.identificador_token
+        && (identificador.len() < 16
+            || identificador.len() > 128
+            || !identificador.bytes().all(|caractere| caractere.is_ascii_alphanumeric() || matches!(caractere, b'.' | b'_' | b'-')))
+    {
+        return Err("Identificador unico do token invalido".to_owned());
     }
 
     Ok(dados.claims)
@@ -255,6 +266,38 @@ mod testes {
         let token = encode(&Header::new(Algorithm::HS256), &dados, &EncodingKey::from_secret(&configuracao.segredo_token)).unwrap();
 
         assert!(validar_token(&token, &configuracao).is_err());
+    }
+
+    #[test]
+    fn assina_resposta_do_servidor_com_ed25519() {
+        let chave = SigningKey::from_bytes(&[13_u8; 32]);
+        let mut configuracao = configuracao_com_chave(&chave);
+        configuracao.chave_privada_servidor = Some([13_u8; 32]);
+        let corpo = br#"{"estado":"operacional"}"#;
+        let conteudo = montar_conteudo_resposta_assinada("POST", "/api/v1/eventos", 200, "nonce-1234567890", corpo);
+        let assinatura_texto = assinar_resposta(&configuracao, "POST", "/api/v1/eventos", 200, "nonce-1234567890", corpo).unwrap();
+        let assinatura = Signature::from_slice(&STANDARD.decode(assinatura_texto).unwrap()).unwrap();
+        assert!(chave.verifying_key().verify_strict(&conteudo, &assinatura).is_ok());
+        assert!(chave_publica_servidor(&configuracao).is_some());
+    }
+
+    #[test]
+    fn separa_assinaturas_de_requisicao_e_resposta() {
+        let partes = PartesAssinatura {
+            metodo: "POST",
+            caminho: "/rota",
+            aplicativo: "acta",
+            versao: "1.0.0",
+            identificador_chave: "instalacao-1",
+            data: "100",
+            nonce: "nonce",
+            token: "token",
+        };
+        let requisicao = montar_conteudo_assinado(partes, b"{}");
+        let resposta = montar_conteudo_resposta_assinada("POST", "/rota", 200, "nonce", b"{}");
+        assert!(requisicao.starts_with(b"ALPHA-CORE-REQUEST-V1\\n"));
+        assert!(resposta.starts_with(b"ALPHA-CORE-RESPONSE-V1\\n"));
+        assert_ne!(requisicao, resposta);
     }
 
     #[test]
