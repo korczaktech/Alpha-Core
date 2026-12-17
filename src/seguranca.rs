@@ -107,7 +107,7 @@ pub fn montar_conteudo_resposta_assinada(
 ) -> Vec<u8> {
     let resumo_corpo = Sha256::digest(corpo);
     format!(
-        "ALPHA-CORE-RESPONSE-V1\\nEd25519\\n{}\\n{}\\n{}\\n{}\\n{}\\n{}",
+        "ALPHA-CORE-RESPONSE-V1\nEd25519\n{}\n{}\n{}\n{}\n{}\n{}",
         identificador_chave,
         metodo,
         caminho,
@@ -303,8 +303,8 @@ mod testes {
         };
         let requisicao = montar_conteudo_assinado(partes, b"{}");
         let resposta = montar_conteudo_resposta_assinada("POST", "/rota", "alpha-core-teste", 200, "nonce", b"{}");
-        assert!(requisicao.starts_with(b"ALPHA-CORE-REQUEST-V1\\n"));
-        assert!(resposta.starts_with(b"ALPHA-CORE-RESPONSE-V1\\n"));
+        assert!(requisicao.starts_with(b"ALPHA-CORE-REQUEST-V1\n"));
+        assert!(resposta.starts_with(b"ALPHA-CORE-RESPONSE-V1\n"));
         assert_ne!(requisicao, resposta);
     }
 
