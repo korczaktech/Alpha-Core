@@ -16,7 +16,7 @@ use crate::configuracao::Configuracao;
 use crate::eventos::ServicoEventos;
 use crate::limites::{Limitador, ProtetorRepeticao};
 use crate::modelos::{IdentidadeAutenticada, RespostaErro};
-use crate::seguranca::{data_dentro_da_validade, montar_conteudo_assinado, validade_nonce, validar_assinatura, validar_token};
+use crate::seguranca::{PartesAssinatura, data_dentro_da_validade, montar_conteudo_assinado, validade_nonce, validar_assinatura, validar_token};
 
 #[derive(Clone)]
 pub struct EstadoAplicacao {
@@ -274,14 +274,16 @@ pub async fn validar_requisicao(State(estado): State<EstadoAplicacao>, requisica
     let caminho = partes.uri.path_and_query().map(|valor| valor.as_str()).unwrap_or(partes.uri.path());
 
     let conteudo_assinado = montar_conteudo_assinado(
-        partes.method.as_str(),
-        caminho,
-        &aplicativo,
-        &versao,
-        &identificador_chave,
-        &data_texto,
-        &nonce,
-        &token,
+        PartesAssinatura {
+            metodo: partes.method.as_str(),
+            caminho,
+            aplicativo: &aplicativo,
+            versao: &versao,
+            identificador_chave: &identificador_chave,
+            data: &data_texto,
+            nonce: &nonce,
+            token: &token,
+        },
         &bytes_corpo,
     );
 
