@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use ed25519_dalek::Signature;
+use ed25519_dalek::{Signature, Signer, SigningKey};
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode};
 use sha2::{Digest, Sha256};
 
@@ -78,6 +78,45 @@ pub fn montar_conteudo_assinado(partes: PartesAssinatura<'_>, corpo: &[u8]) -> V
         resumo_corpo_texto
     )
     .into_bytes()
+}
+
+pub fn montar_conteudo_resposta_assinada(
+    metodo: &str,
+    caminho: &str,
+    status: u16,
+    nonce: &str,
+    corpo: &[u8],
+) -> Vec<u8> {
+    let resumo_corpo = Sha256::digest(corpo);
+    format!(
+        "ALPHA-CORE-RESPONSE-V1\\n{}\\n{}\\n{}\\n{}\\n{}",
+        metodo,
+        caminho,
+        status,
+        nonce,
+        hex::encode(resumo_corpo)
+    )
+    .into_bytes()
+}
+
+pub fn assinar_resposta(
+    configuracao: &Configuracao,
+    metodo: &str,
+    caminho: &str,
+    status: u16,
+    nonce: &str,
+    corpo: &[u8],
+) -> Option<String> {
+    let bytes = configuracao.chave_privada_servidor.as_ref()?;
+    let chave = SigningKey::from_bytes(bytes);
+    let conteudo = montar_conteudo_resposta_assinada(metodo, caminho, status, nonce, corpo);
+    Some(STANDARD.encode(chave.sign(&conteudo).to_bytes()))
+}
+
+pub fn chave_publica_servidor(configuracao: &Configuracao) -> Option<String> {
+    let bytes = configuracao.chave_privada_servidor.as_ref()?;
+    let chave = SigningKey::from_bytes(bytes);
+    Some(STANDARD.encode(chave.verifying_key().to_bytes()))
 }
 
 pub fn data_dentro_da_validade(data: i64, agora: i64, tolerancia: u64) -> bool {
