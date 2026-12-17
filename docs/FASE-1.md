@@ -35,6 +35,9 @@ O cliente assina os seguintes campos, nesta ordem, separados por quebra de linha
 
 - Metodo HTTP.
 - Caminho e consulta da URL.
+- Identificador do aplicativo.
+- Versao do aplicativo.
+- Identificador da chave de instalacao.
 - Data Unix em segundos.
 - Nonce unico.
 - Resumo SHA-256 do token em hexadecimal.
