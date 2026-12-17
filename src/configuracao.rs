@@ -40,10 +40,10 @@ impl Configuracao {
         let emissor_token = ler_variavel("EMISSOR_TOKEN", "korczaktech")?;
         let audiencia_token = ler_variavel("AUDIENCIA_TOKEN", "alpha-core")?;
 
-        let versoes_texto = ler_obrigatoria("VERSOES_APLICATIVOS")?;
+        let versoes_texto = ler_arquivo_obrigatorio("/etc/secrets/VERSOES_APLICATIVOS.JSON")?;
         let versoes_aplicativos: HashMap<String, Vec<String>> =
             serde_json::from_str(&versoes_texto)
-                .map_err(|erro| format!("VERSOES_APLICATIVOS invalido: {erro}"))?;
+                .map_err(|erro| format!("Arquivo VERSOES_APLICATIVOS.JSON invalido: {erro}"))?;
 
         if versoes_aplicativos.is_empty()
             || versoes_aplicativos
@@ -204,4 +204,14 @@ mod testes {
     fn rejeita_json_de_versoes_invalido() {
         assert!(serde_json::from_str::<HashMap<String, Vec<String>>>("nao-e-json").is_err());
     }
+}
+
+
+fn ler_arquivo_obrigatorio(caminho: &str) -> Result<String, String> {
+    let valor = std::fs::read_to_string(caminho)
+        .map_err(|erro| format!("Nao foi possivel ler {caminho}: {erro}"))?;
+    if valor.trim().is_empty() {
+        return Err(format!("O arquivo {caminho} nao pode ficar vazio"));
+    }
+    Ok(valor)
 }
