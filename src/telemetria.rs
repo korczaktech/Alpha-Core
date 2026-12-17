@@ -682,7 +682,7 @@ mod testes {
         servico.registrar_heartbeat("acta", "1.0.0", "operacional").await.unwrap();
         let aplicativos = servico.consultar_aplicativos().await.unwrap();
         assert_eq!(aplicativos.len(), 1);
-        assert_eq!(aplicativos[0].estado, "ativo");
+        assert_eq!(aplicativos[0].estado, "operacional");
 
         cliente.database(&banco_nome).drop().await.unwrap();
     }
