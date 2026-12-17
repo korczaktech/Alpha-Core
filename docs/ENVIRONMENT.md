@@ -31,7 +31,10 @@
 2. Clone o repositório.
 3. Copie .env.example para .env.
 4. Gere um segredo aleatório para CHAVE_TOKEN.
-5. Cadastre pelo menos uma versão permitida e uma chave pública válida para cada aplicativo habilitado.\n6. Cadastre o aplicativo alpha-admin e sua chave pública.\n7. Configure SUJEITOS_FUNDADORES como uma lista JSON com os valores exatos do claim sub dos fundadores. Deixe [] para manter o acesso administrativo fechado.\n8. Inclua telemetria:ler no token do aplicativo administrativo e telemetria:enviar nos aplicativos que enviarão heartbeat.
+5. Cadastre pelo menos uma versão permitida e uma chave pública válida para cada aplicativo habilitado.
+6. Cadastre o aplicativo alpha-admin e sua chave pública.
+7. Configure SUJEITOS_FUNDADORES como uma lista JSON com os valores exatos do claim sub dos fundadores. Deixe [] para manter o acesso administrativo fechado.
+8. Inclua telemetria:ler no token do aplicativo administrativo e telemetria:enviar nos aplicativos que enviarão heartbeat.
 9. Execute os comandos de qualidade documentados no README.
 
 Os valores de .env.example são ilustrativos. O serviço não inicia enquanto as configurações obrigatórias não forem substituídas por valores válidos.
