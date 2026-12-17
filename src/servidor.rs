@@ -259,7 +259,7 @@ async fn consultar_saude_privada(
     validar_acesso_fundador(&estado, &identidade)?;
     let servico = obter_telemetria(&estado)?;
     servico
-        .consultar_saude(VERSAO_SERVICO)
+        .consultar_saude(VERSAO_SERVICO, estado.configuracao.versoes_aplicativos.keys().cloned().collect())
         .await
         .map(Json)
         .map_err(erro_telemetria)
