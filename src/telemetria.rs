@@ -235,6 +235,15 @@ impl ServicoTelemetria {
             .await
             .map_err(|erro| format!("Falha ao preparar expiracao da telemetria: {erro}"))?;
 
+        let indice_consulta = IndexModel::builder()
+            .keys(doc! { "gerado_em": -1 })
+            .options(IndexOptions::builder().name("telemetria_gerado_em".to_owned()).build())
+            .build();
+        resumos
+            .create_index(indice_consulta)
+            .await
+            .map_err(|erro| format!("Falha ao preparar indice de consulta da telemetria: {erro}"))?;
+
         let indice_batimento = IndexModel::builder()
             .keys(doc! { "expira_em_data": 1 })
             .options(
