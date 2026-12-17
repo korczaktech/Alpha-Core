@@ -6,6 +6,8 @@ pub struct DadosToken {
     pub sujeito: String,
     #[serde(rename = "app")]
     pub aplicativo: String,
+    #[serde(rename = "chave_id")]
+    pub identificador_chave: String,
     #[serde(rename = "permissoes")]
     pub permissoes: Vec<String>,
     #[serde(rename = "exp")]
