@@ -10,6 +10,8 @@ use http::HeaderValue;
 
 #[derive(Clone)]
 pub struct Configuracao {
+    pub mongodb_uri: String,
+    pub mongodb_banco: String,
     pub endereco: SocketAddr,
     pub nivel_log: String,
     pub confiar_ip_encaminhado: bool,
@@ -35,6 +37,8 @@ impl Configuracao {
             .map_err(|erro| format!("BIND_ADDR invalido: {erro}"))?;
 
         let segredo_token = ler_obrigatoria("CHAVE_TOKEN")?;
+        let mongodb_uri = ler_obrigatoria("MONGODB_URI")?;
+        let mongodb_banco = ler_variavel("MONGODB_BANCO", "alpha_core")?;
         validar_tamanho_segredo_token(&segredo_token)?;
 
         let emissor_token = ler_variavel("EMISSOR_TOKEN", "korczaktech")?;
@@ -107,6 +111,8 @@ impl Configuracao {
         }
 
         let configuracao = Self {
+            mongodb_uri,
+            mongodb_banco,
             endereco,
             nivel_log: ler_variavel("LOG_LEVEL", "info")?,
             confiar_ip_encaminhado: ler_variavel("CONFIAR_IP_ENCAMINHADO", "false")?
@@ -140,6 +146,7 @@ impl Configuracao {
 
         if configuracao.emissor_token.trim().is_empty()
             || configuracao.audiencia_token.trim().is_empty()
+            || configuracao.mongodb_banco.trim().is_empty()
         {
             return Err("EMISSOR_TOKEN e AUDIENCIA_TOKEN nao podem ficar vazios".to_owned());
         }
