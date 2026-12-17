@@ -188,6 +188,7 @@ mod testes {
             emissor: "korczaktech".to_owned(),
             audiencia: "alpha-core".to_owned(),
             plano: None,
+            identificador_token: None,
         };
         let token = encode(&Header::new(Algorithm::HS256), &dados, &EncodingKey::from_secret(&configuracao.segredo_token)).unwrap();
 
@@ -208,6 +209,7 @@ mod testes {
             emissor: "korczaktech".to_owned(),
             audiencia: "alpha-core".to_owned(),
             plano: None,
+            identificador_token: None,
         };
         let token = encode(&Header::new(Algorithm::HS256), &dados, &EncodingKey::from_secret(&configuracao.segredo_token)).unwrap();
 
