@@ -13,6 +13,7 @@ use tracing_subscriber::EnvFilter;
 use crate::configuracao::Configuracao;
 use crate::eventos::{EventoRecebido, LimiteConsulta, NovaInscricao, NovoEvento, ResultadoOperacao, ResultadoPublicacao, ServicoEventos};
 use crate::gateway::{EstadoAplicacao, validar_requisicao};
+use crate::identidades::{NovaChavePublica, RevogacaoChave, RevogacaoToken, ServicoIdentidades};
 use crate::modelos::{IdentidadeAutenticada, RespostaErro, RespostaGateway, RespostaSaude};
 use crate::sincronizacao::{ConsultaDeltas, NovaInscricaoSincronizacao, NovoDelta, ResultadoConsultaDeltas, ResultadoPublicacaoDelta, ServicoSincronizacao};
 use crate::telemetria::{RegistroAuditoriaAgregada, ResumoTelemetria, SaudePrivada, ServicoTelemetria};
@@ -30,6 +31,7 @@ pub async fn executar() -> Result<(), String> {
         .map_err(|erro| format!("Falha ao conectar ao MongoDB: {erro}"))?;
     let eventos = ServicoEventos::conectar(&cliente, &configuracao).await?;
     let sincronizacao = ServicoSincronizacao::conectar(&cliente, &configuracao.mongodb_banco).await?;
+    let identidades = ServicoIdentidades::conectar(&cliente, &configuracao).await?;
     let telemetria = ServicoTelemetria::conectar(
         &cliente,
         &configuracao.mongodb_banco,
@@ -39,7 +41,7 @@ pub async fn executar() -> Result<(), String> {
     .await?;
     let coletor = telemetria.clone();
     tokio::spawn(async move { coletor.executar().await });
-    let aplicacao = construir_aplicacao_com_servicos(configuracao, Some(eventos), Some(sincronizacao), Some(telemetria));
+    let aplicacao = construir_aplicacao_com_servicos(configuracao, Some(eventos), Some(sincronizacao), Some(telemetria), Some(identidades));
 
     let ouvinte = tokio::net::TcpListener::bind(endereco)
         .await
@@ -55,7 +57,7 @@ pub async fn executar() -> Result<(), String> {
 
 #[cfg(test)]
 fn construir_aplicacao(configuracao: Configuracao) -> Router {
-    construir_aplicacao_com_servicos(configuracao, None, None, None)
+    construir_aplicacao_com_servicos(configuracao, None, None, None, None)
 }
 
 fn construir_aplicacao_com_servicos(
@@ -63,6 +65,7 @@ fn construir_aplicacao_com_servicos(
     eventos: Option<std::sync::Arc<ServicoEventos>>,
     sincronizacao: Option<std::sync::Arc<ServicoSincronizacao>>,
     telemetria: Option<std::sync::Arc<ServicoTelemetria>>,
+    identidades: Option<std::sync::Arc<ServicoIdentidades>>,
 ) -> Router {
     let tamanho_maximo = configuracao.tamanho_maximo_corpo;
     let origens = configuracao.origens_permitidas.clone();
@@ -75,6 +78,9 @@ fn construir_aplicacao_com_servicos(
     }
     if let Some(telemetria) = telemetria {
         estado = estado.com_telemetria(telemetria);
+    }
+    if let Some(identidades) = identidades {
+        estado = estado.com_identidades(identidades);
     }
 
     let rotas_protegidas = Router::new()
@@ -91,6 +97,10 @@ fn construir_aplicacao_com_servicos(
         .route("/api/v1/privado/telemetria/resumo", post(consultar_telemetria))
         .route("/api/v1/privado/telemetria/saude", post(consultar_saude_privada))
         .route("/api/v1/privado/telemetria/auditoria", post(consultar_auditoria))
+        .route("/api/v1/privado/identidades/chaves/registrar", post(registrar_chave_identidade))
+        .route("/api/v1/privado/identidades/chaves/revogar", post(revogar_chave_identidade))
+        .route("/api/v1/privado/identidades/chaves/consultar", post(consultar_chaves_identidade))
+        .route("/api/v1/privado/identidades/tokens/revogar", post(revogar_token_identidade))
         .route_layer(middleware::from_fn_with_state(estado.clone(), validar_requisicao))
         .with_state(estado);
 
@@ -242,6 +252,70 @@ async fn registrar_heartbeat(
     Ok(Json(ResultadoOperacao { concluido: true }))
 }
 
+async fn registrar_chave_identidade(
+    State(estado): State<EstadoAplicacao>,
+    Extension(identidade): Extension<IdentidadeAutenticada>,
+    Json(pedido): Json<NovaChavePublica>,
+) -> Result<Json<ResultadoOperacao>, (StatusCode, Json<RespostaErro>)> {
+    validar_acesso_fundador_com_permissao(&estado, &identidade, "identidade:gerenciar")?;
+    let servico = obter_identidades(&estado)?;
+    servico.registrar_chave(&estado.configuracao, pedido).await.map_err(erro_identidade)?;
+    Ok(Json(ResultadoOperacao { concluido: true }))
+}
+
+async fn revogar_chave_identidade(
+    State(estado): State<EstadoAplicacao>,
+    Extension(identidade): Extension<IdentidadeAutenticada>,
+    Json(pedido): Json<RevogacaoChave>,
+) -> Result<Json<ResultadoOperacao>, (StatusCode, Json<RespostaErro>)> {
+    validar_acesso_fundador_com_permissao(&estado, &identidade, "identidade:gerenciar")?;
+    let servico = obter_identidades(&estado)?;
+    let concluido = servico.revogar_chave(pedido).await.map_err(erro_identidade)?;
+    if !concluido {
+        return Err(resposta_evento(StatusCode::NOT_FOUND, "chave_nao_encontrada", "A chave nao existe ou ja foi revogada"));
+    }
+    Ok(Json(ResultadoOperacao { concluido }))
+}
+
+#[derive(Debug, Deserialize)]
+struct ConsultaChavesIdentidade {
+    aplicativo: String,
+}
+
+async fn consultar_chaves_identidade(
+    State(estado): State<EstadoAplicacao>,
+    Extension(identidade): Extension<IdentidadeAutenticada>,
+    Json(pedido): Json<ConsultaChavesIdentidade>,
+) -> Result<Json<Vec<crate::identidades::ChavePublicaRegistrada>>, (StatusCode, Json<RespostaErro>)> {
+    validar_acesso_fundador_com_permissao(&estado, &identidade, "identidade:gerenciar")?;
+    let servico = obter_identidades(&estado)?;
+    servico.consultar_chaves(&pedido.aplicativo).await.map(Json).map_err(erro_identidade)
+}
+
+async fn revogar_token_identidade(
+    State(estado): State<EstadoAplicacao>,
+    Extension(identidade): Extension<IdentidadeAutenticada>,
+    Json(pedido): Json<RevogacaoToken>,
+) -> Result<Json<ResultadoOperacao>, (StatusCode, Json<RespostaErro>)> {
+    validar_acesso_fundador_com_permissao(&estado, &identidade, "identidade:gerenciar")?;
+    let servico = obter_identidades(&estado)?;
+    servico.revogar_token(pedido).await.map_err(erro_identidade)?;
+    Ok(Json(ResultadoOperacao { concluido: true }))
+}
+
+fn obter_identidades(estado: &EstadoAplicacao) -> Result<&ServicoIdentidades, (StatusCode, Json<RespostaErro>)> {
+    estado.identidades.as_deref().ok_or_else(|| {
+        resposta_evento(StatusCode::SERVICE_UNAVAILABLE, "cofre_indisponivel", "O Cofre de Identidade nao esta disponivel")
+    })
+}
+
+fn erro_identidade(erro: String) -> (StatusCode, Json<RespostaErro>) {
+    if let Some(mensagem) = erro.strip_prefix("entrada:") {
+        return resposta_evento(StatusCode::BAD_REQUEST, "dados_identidade_invalidos", mensagem);
+    }
+    resposta_evento(StatusCode::SERVICE_UNAVAILABLE, "falha_no_cofre", "Nao foi possivel concluir a operacao de identidade")
+}
+
 async fn consultar_telemetria(
     State(estado): State<EstadoAplicacao>,
     Extension(identidade): Extension<IdentidadeAutenticada>,
@@ -285,19 +359,31 @@ async fn consultar_auditoria(
 }
 
 fn validar_acesso_fundador(estado: &EstadoAplicacao, identidade: &IdentidadeAutenticada) -> Result<(), (StatusCode, Json<RespostaErro>)> {
+    validar_acesso_fundador_com_permissao(estado, identidade, "telemetria:ler")
+        .or_else(|erro| {
+            if identidade.permissoes.iter().any(|permissao| permissao == "governanca:ler" || permissao == "admin:*") {
+                Ok(())
+            } else {
+                Err(erro)
+            }
+        })
+}
+
+fn validar_acesso_fundador_com_permissao(
+    estado: &EstadoAplicacao,
+    identidade: &IdentidadeAutenticada,
+    permissao: &str,
+) -> Result<(), (StatusCode, Json<RespostaErro>)> {
     let aplicativo_autorizado = identidade.aplicativo == estado.configuracao.aplicativo_administrativo;
     let sujeito_autorizado = estado.configuracao.sujeitos_fundadores.contains(&identidade.sujeito);
-    let permissao_autorizada = identidade
-        .permissoes
-        .iter()
-        .any(|permissao| permissao == "telemetria:ler" || permissao == "governanca:ler" || permissao == "admin:*");
+    let permissao_autorizada = identidade.permissoes.iter().any(|item| item == permissao || item == "admin:*");
     if aplicativo_autorizado && sujeito_autorizado && permissao_autorizada {
         Ok(())
     } else {
         Err(resposta_evento(
             StatusCode::FORBIDDEN,
             "acesso_privado_negado",
-            "A telemetria e restrita ao aplicativo administrativo e a identidades fundadoras autorizadas",
+            "A operacao e restrita ao aplicativo administrativo e a identidades fundadoras com permissao especifica",
         ))
     }
 }
