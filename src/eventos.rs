@@ -86,10 +86,7 @@ pub struct ResultadoOperacao {
 }
 
 impl ServicoEventos {
-    pub async fn conectar(configuracao: &Configuracao) -> Result<Arc<Self>, String> {
-        let cliente = Client::with_uri_str(&configuracao.mongodb_uri)
-            .await
-            .map_err(|erro| format!("Falha ao conectar ao MongoDB: {erro}"))?;
+    pub async fn conectar(cliente: &Client, configuracao: &Configuracao) -> Result<Arc<Self>, String> {
         let banco = cliente.database(&configuracao.mongodb_banco);
         let eventos = banco.collection::<DocumentoEvento>("eventos");
         let inscricoes = banco.collection::<DocumentoInscricao>("inscricoes_eventos");
