@@ -92,13 +92,25 @@ pub async fn validar_requisicao(
     }
 
     let aplicativo = match ler_cabecalho(&partes.headers, "x-aplicativo") {
-        Ok(valor) => valor,
-        Err(resposta) => return resposta,
+        Some(valor) => valor,
+        None => {
+            return resposta_erro(
+                StatusCode::BAD_REQUEST,
+                "cabecalho_obrigatorio",
+                "A requisicao nao possui todos os cabecalhos obrigatorios",
+            );
+        }
     };
 
     let versao = match ler_cabecalho(&partes.headers, "x-versao-aplicativo") {
-        Ok(valor) => valor,
-        Err(resposta) => return resposta,
+        Some(valor) => valor,
+        None => {
+            return resposta_erro(
+                StatusCode::BAD_REQUEST,
+                "cabecalho_obrigatorio",
+                "A requisicao nao possui todos os cabecalhos obrigatorios",
+            );
+        }
     };
 
     let versoes_permitidas = match estado.configuracao.versoes_aplicativos.get(&aplicativo) {
@@ -121,8 +133,14 @@ pub async fn validar_requisicao(
     }
 
     let token = match ler_token(&partes.headers) {
-        Ok(valor) => valor,
-        Err(resposta) => return resposta,
+        Some(valor) => valor,
+        None => {
+            return resposta_erro(
+                StatusCode::UNAUTHORIZED,
+                "autenticacao_obrigatoria",
+                "Informe um token de acesso valido no formato Bearer",
+            );
+        }
     };
 
     let dados_token = match validar_token(&token, &estado.configuracao) {
@@ -153,13 +171,25 @@ pub async fn validar_requisicao(
     }
 
     let identificador_chave = match ler_cabecalho(&partes.headers, "x-chave-id") {
-        Ok(valor) => valor,
-        Err(resposta) => return resposta,
+        Some(valor) => valor,
+        None => {
+            return resposta_erro(
+                StatusCode::BAD_REQUEST,
+                "cabecalho_obrigatorio",
+                "A requisicao nao possui todos os cabecalhos obrigatorios",
+            );
+        }
     };
 
     let data_texto = match ler_cabecalho(&partes.headers, "x-data-assinatura") {
-        Ok(valor) => valor,
-        Err(resposta) => return resposta,
+        Some(valor) => valor,
+        None => {
+            return resposta_erro(
+                StatusCode::BAD_REQUEST,
+                "cabecalho_obrigatorio",
+                "A requisicao nao possui todos os cabecalhos obrigatorios",
+            );
+        }
     };
 
     let data = match data_texto.parse::<i64>() {
@@ -191,8 +221,14 @@ pub async fn validar_requisicao(
     }
 
     let nonce = match ler_cabecalho(&partes.headers, "x-nonce") {
-        Ok(valor) => valor,
-        Err(resposta) => return resposta,
+        Some(valor) => valor,
+        None => {
+            return resposta_erro(
+                StatusCode::BAD_REQUEST,
+                "cabecalho_obrigatorio",
+                "A requisicao nao possui todos os cabecalhos obrigatorios",
+            );
+        }
     };
 
     if nonce.len() < 16
@@ -209,8 +245,14 @@ pub async fn validar_requisicao(
     }
 
     let assinatura = match ler_cabecalho(&partes.headers, "x-assinatura") {
-        Ok(valor) => valor,
-        Err(resposta) => return resposta,
+        Some(valor) => valor,
+        None => {
+            return resposta_erro(
+                StatusCode::BAD_REQUEST,
+                "cabecalho_obrigatorio",
+                "A requisicao nao possui todos os cabecalhos obrigatorios",
+            );
+        }
     };
 
     let caminho = partes
@@ -290,44 +332,21 @@ pub fn versao_permitida(versoes: &[String], versao: &str) -> bool {
     versoes.iter().any(|permitida| permitida == versao)
 }
 
-pub fn ler_cabecalho(headers: &HeaderMap, nome: &'static str) -> Result<String, Response> {
+pub fn ler_cabecalho(headers: &HeaderMap, nome: &'static str) -> Option<String> {
     headers
         .get(nome)
         .and_then(|valor| valor.to_str().ok())
         .filter(|valor| !valor.trim().is_empty())
         .map(str::to_owned)
-        .ok_or_else(|| {
-            resposta_erro(
-                StatusCode::BAD_REQUEST,
-                "cabecalho_obrigatorio",
-                "A requisicao nao possui todos os cabecalhos obrigatorios",
-            )
-        })
 }
 
-fn ler_token(headers: &HeaderMap) -> Result<String, Response> {
-    let valor = headers
+fn ler_token(headers: &HeaderMap) -> Option<String> {
+    headers
         .get(AUTHORIZATION)
         .and_then(|valor| valor.to_str().ok())
-        .ok_or_else(|| {
-            resposta_erro(
-                StatusCode::UNAUTHORIZED,
-                "autenticacao_obrigatoria",
-                "Informe um token de acesso valido",
-            )
-        })?;
-
-    valor
-        .strip_prefix("Bearer ")
+        .and_then(|valor| valor.strip_prefix("Bearer "))
         .filter(|token| !token.trim().is_empty())
         .map(str::to_owned)
-        .ok_or_else(|| {
-            resposta_erro(
-                StatusCode::UNAUTHORIZED,
-                "formato_de_autenticacao_invalido",
-                "Utilize o esquema Bearer para enviar o token",
-            )
-        })
 }
 
 fn resposta_erro(status: StatusCode, codigo: &str, mensagem: &str) -> Response {
@@ -356,7 +375,7 @@ mod testes {
     #[test]
     fn rejeita_cabecalho_ausente() {
         let cabecalhos = HeaderMap::new();
-        assert!(ler_cabecalho(&cabecalhos, "x-aplicativo").is_err());
+        assert!(ler_cabecalho(&cabecalhos, "x-aplicativo").is_none());
     }
 
     #[test]
@@ -372,7 +391,7 @@ mod testes {
         let mut cabecalhos = HeaderMap::new();
         cabecalhos.insert(AUTHORIZATION, "token".parse().unwrap());
 
-        assert!(ler_token(&cabecalhos).is_err());
+        assert!(ler_token(&cabecalhos).is_none());
     }
 
     #[test]
