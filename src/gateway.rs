@@ -276,7 +276,7 @@ async fn validar_requisicao_interna(State(estado): State<EstadoAplicacao>, requi
         );
     }
 
-    if !dados_token.permissoes.iter().any(|permissao| permissao == "gateway:acessar") {
+    if !dados_token.permissoes.iter().any(|permissao| permissao == "gateway:acessar" || permissao == "admin:*") {
         return resposta_erro(
             StatusCode::FORBIDDEN,
             "permissao_insuficiente",
@@ -400,12 +400,16 @@ async fn validar_requisicao_interna(State(estado): State<EstadoAplicacao>, requi
         );
     }
 
-    let identificador_repeticao = format!("{aplicativo}:{identificador_chave}:{nonce}");
-    if !estado
-        .protetor_repeticao
-        .registrar(identificador_repeticao, validade_nonce(estado.configuracao.tolerancia_assinatura_segundos))
-        .await
-    {
+    let validade = validade_nonce(estado.configuracao.tolerancia_assinatura_segundos);
+    let nonce_novo = if let Some(identidades) = &estado.identidades {
+        match identidades.registrar_nonce(&aplicativo, &identificador_chave, &nonce, validade).await {
+            Ok(novo) => novo,
+            Err(_) => return resposta_erro(StatusCode::SERVICE_UNAVAILABLE, "cofre_indisponivel", "Nao foi possivel validar a unicidade da requisicao"),
+        }
+    } else {
+        estado.protetor_repeticao.registrar(format!("{aplicativo}:{identificador_chave}:{nonce}"), validade).await
+    };
+    if !nonce_novo {
         return resposta_erro(StatusCode::CONFLICT, "requisicao_repetida", "Esta requisicao ja foi recebida anteriormente");
     }
 
