@@ -779,6 +779,27 @@ mod testes {
     }
 
     #[test]
+    fn exige_escopo_especifico_para_gerenciar_identidades() {
+        let (configuracao, _) = configuracao_teste();
+        let estado = EstadoAplicacao::novo(configuracao);
+        let administrador = IdentidadeAutenticada {
+            sujeito: "fundador-teste".to_owned(),
+            aplicativo: "alpha-admin".to_owned(),
+            versao: "1.0.0".to_owned(),
+            permissoes: vec!["identidade:gerenciar".to_owned()],
+            plano: None,
+        };
+        assert!(validar_acesso_fundador_com_permissao(&estado, &administrador, "identidade:gerenciar").is_ok());
+        assert!(validar_acesso_fundador_com_permissao(&estado, &administrador, "telemetria:ler").is_err());
+
+        let administrador_global = IdentidadeAutenticada {
+            permissoes: vec!["admin:*".to_owned()],
+            ..administrador.clone()
+        };
+        assert!(validar_acesso_fundador_com_permissao(&estado, &administrador_global, "identidade:gerenciar").is_ok());
+    }
+
+    #[test]
     fn endereco_padrao_e_valido() {
         let endereco: SocketAddr = "0.0.0.0:10000".parse().unwrap();
         assert_eq!(endereco.port(), 10000);
