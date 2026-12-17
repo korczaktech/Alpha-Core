@@ -5,7 +5,7 @@ use axum::http::{HeaderName, Method, StatusCode, header::AUTHORIZATION};
 use axum::middleware;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::trace::TraceLayer;
 use tracing_subscriber::EnvFilter;
@@ -83,6 +83,7 @@ fn construir_aplicacao_com_servicos(
         estado = estado.com_identidades(identidades);
     }
 
+    let estado_publico = estado.clone();
     let rotas_protegidas = Router::new()
         .route("/api/v1/gateway/verificar", post(verificar_acesso))
         .route("/api/v1/eventos/inscricoes", post(inscrever_eventos))
@@ -117,14 +118,47 @@ fn construir_aplicacao_com_servicos(
             HeaderName::from_static("x-nonce"),
             HeaderName::from_static("x-assinatura"),
         ])
+        .expose_headers([
+            HeaderName::from_static("x-assinatura-servidor"),
+            HeaderName::from_static("x-chave-servidor-id"),
+            HeaderName::from_static("x-algoritmo-servidor"),
+        ])
         .max_age(std::time::Duration::from_secs(600));
 
     Router::new()
         .route("/saude", get(consultar_saude))
+        .route("/api/v1/identidades/chave-servidor", get(consultar_chave_publica_servidor))
+        .with_state(estado_publico)
         .merge(rotas_protegidas)
         .layer(axum::extract::DefaultBodyLimit::max(tamanho_maximo))
         .layer(cors)
         .layer(TraceLayer::new_for_http())
+}
+
+#[derive(Serialize)]
+struct RespostaChavePublicaServidor {
+    identificador: String,
+    algoritmo: String,
+    protocolo: u16,
+    chave_publica: String,
+}
+
+async fn consultar_chave_publica_servidor(
+    State(estado): State<EstadoAplicacao>,
+) -> Result<Json<RespostaChavePublicaServidor>, (StatusCode, Json<RespostaErro>)> {
+    let Some(chave_publica) = crate::seguranca::chave_publica_servidor(&estado.configuracao) else {
+        return Err(resposta_evento(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "assinatura_servidor_desabilitada",
+            "A assinatura de respostas do servidor ainda nao foi configurada",
+        ));
+    };
+    Ok(Json(RespostaChavePublicaServidor {
+        identificador: estado.configuracao.identificador_chave_servidor.clone(),
+        algoritmo: "Ed25519".to_owned(),
+        protocolo: 1,
+        chave_publica,
+    }))
 }
 
 async fn consultar_saude() -> Json<RespostaSaude> {
