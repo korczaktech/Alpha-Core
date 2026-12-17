@@ -37,6 +37,7 @@ pub async fn executar() -> Result<(), String> {
         .map_err(|erro| format!("Falha no servidor HTTP: {erro}"))
 }
 
+#[cfg(test)]
 fn construir_aplicacao(configuracao: Configuracao) -> Router {
     construir_aplicacao_com_eventos(configuracao, None)
 }
@@ -54,8 +55,8 @@ fn construir_aplicacao_com_eventos(configuracao: Configuracao, eventos: Option<s
         .route("/api/v1/eventos/inscricoes", post(inscrever_eventos))
         .route("/api/v1/eventos", post(publicar_evento))
         .route("/api/v1/eventos/receber", post(receber_eventos))
-        .route("/api/v1/eventos/:id/confirmar", post(confirmar_evento))
-        .route("/api/v1/eventos/:id/falhar", post(registrar_falha_evento))
+        .route("/api/v1/eventos/{id}/confirmar", post(confirmar_evento))
+        .route("/api/v1/eventos/{id}/falhar", post(registrar_falha_evento))
         .route_layer(middleware::from_fn_with_state(estado.clone(), validar_requisicao))
         .with_state(estado);
 
