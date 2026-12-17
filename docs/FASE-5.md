@@ -72,7 +72,7 @@ Exemplo de revogacao de token:
 }
 ```
 
-Tokens destinados a revogacao precisam incluir o claim JWT `jti`, unico e com 16 a 128 caracteres. Tokens antigos sem `jti` continuam validos, mas nao podem ser revogados individualmente; devem expirar naturalmente ou ser invalidados pela rotacao de credenciais.
+Tokens destinados a revogacao precisam incluir o claim JWT `jti`, unico e com 16 a 128 caracteres. A validade maxima aceita para JWT e 365 dias, e cada revogacao e retida por 365 dias para impedir reativacao prematura. Tokens antigos sem `jti` continuam validos, mas nao podem ser revogados individualmente; devem expirar naturalmente ou ser invalidados pela rotacao de credenciais.
 
 ## Assinaturas nos dois sentidos
 
