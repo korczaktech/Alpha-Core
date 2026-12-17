@@ -1,4 +1,4 @@
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -53,10 +53,25 @@ pub async fn validar_requisicao(
         }
     };
 
-    let endereco_ip = partes
-        .extensions
-        .get::<ConnectInfo<SocketAddr>>()
-        .map(|ConnectInfo(endereco)| endereco.ip().to_string())
+    let endereco_ip_encaminhado = if estado.configuracao.confiar_ip_encaminhado {
+        partes
+            .headers
+            .get("x-forwarded-for")
+            .and_then(|valor| valor.to_str().ok())
+            .and_then(|valor| valor.split(',').next_back())
+            .and_then(|valor| valor.trim().parse::<IpAddr>().ok())
+    } else {
+        None
+    };
+
+    let endereco_ip = endereco_ip_encaminhado
+        .or_else(|| {
+            partes
+                .extensions
+                .get::<ConnectInfo<SocketAddr>>()
+                .map(|ConnectInfo(endereco)| endereco.ip())
+        })
+        .map(|endereco| endereco.to_string())
         .unwrap_or_else(|| "origem-desconhecida".to_owned());
 
     let janela = Duration::from_secs(estado.configuracao.janela_limite_segundos);
@@ -97,7 +112,7 @@ pub async fn validar_requisicao(
         }
     };
 
-    if !versoes_permitidas.iter().any(|permitida| permitida == &versao) {
+    if !versao_permitida(versoes_permitidas, &versao) {
         return resposta_erro(
             StatusCode::UPGRADE_REQUIRED,
             "versao_bloqueada",
@@ -271,6 +286,10 @@ pub async fn validar_requisicao(
     proxima.run(requisicao_validada).await
 }
 
+pub fn versao_permitida(versoes: &[String], versao: &str) -> bool {
+    versoes.iter().any(|permitida| permitida == versao)
+}
+
 pub fn ler_cabecalho(headers: &HeaderMap, nome: &'static str) -> Result<String, Response> {
     headers
         .get(nome)
@@ -326,6 +345,13 @@ fn resposta_erro(status: StatusCode, codigo: &str, mensagem: &str) -> Response {
 mod testes {
     use super::*;
     use axum::http::HeaderMap;
+
+    #[test]
+    fn permite_somente_versoes_cadastradas() {
+        let versoes = vec!["1.0.0".to_owned(), "1.1.0".to_owned()];
+        assert!(versao_permitida(&versoes, "1.1.0"));
+        assert!(!versao_permitida(&versoes, "0.9.0"));
+    }
 
     #[test]
     fn rejeita_cabecalho_ausente() {
