@@ -64,7 +64,13 @@ Os valores do arquivo de exemplo sao ilustrativos e precisam ser substituidos an
 | POST | /api/v1/telemetria/heartbeat | Registra atividade do aplicativo autenticado |
 | POST | /api/v1/privado/telemetria/resumo | Consulta metricas agregadas (fundador) |
 | POST | /api/v1/privado/telemetria/saude | Consulta saude do servico e aplicativos (fundador) |
-| POST | /api/v1/privado/telemetria/auditoria | Consulta auditoria agregada (fundador) |\n| POST | /api/v1/privado/identidades/chaves/registrar | Cadastra chave publica (fundador) |\n| POST | /api/v1/privado/identidades/chaves/revogar | Revoga chave publica (fundador) |\n| POST | /api/v1/privado/identidades/chaves/consultar | Consulta chaves (fundador) |\n| POST | /api/v1/privado/identidades/tokens/revogar | Revoga token por jti (fundador) |\n| GET | /api/v1/identidades/chave-servidor | Publica chave de verificacao do servidor |\n| GET | /api/v1/identidades/criptografia | Informa perfil criptografico |
+| POST | /api/v1/privado/telemetria/auditoria | Consulta auditoria agregada (fundador) |
+| POST | /api/v1/privado/identidades/chaves/registrar | Cadastra chave publica (fundador) |
+| POST | /api/v1/privado/identidades/chaves/revogar | Revoga chave publica (fundador) |
+| POST | /api/v1/privado/identidades/chaves/consultar | Consulta chaves (fundador) |
+| POST | /api/v1/privado/identidades/tokens/revogar | Revoga token por jti (fundador) |
+| GET | /api/v1/identidades/chave-servidor | Publica chave de verificacao do servidor |
+| GET | /api/v1/identidades/criptografia | Informa perfil criptografico |
 
 ## Seguranca
 
@@ -72,7 +78,11 @@ Os valores do arquivo de exemplo sao ilustrativos e precisam ser substituidos an
 - O token precisa corresponder ao aplicativo informado e possuir permissao especifica.
 - A versao precisa estar explicitamente permitida.
 - A requisicao precisa ser assinada com chave privada Ed25519 correspondente a uma chave publica cadastrada.
-- Assinaturas antigas e nonces repetidos sao recusados.\n- O Cofre de Identidade persiste chaves por aplicativo, revogacoes JWT e nonces atomicos.\n- Eventos e confirmacoes sao isolados pelo sujeito autenticado.\n- As respostas protegidas podem ser assinadas pelo servidor com Ed25519; requer CHAVE_PRIVADA_SERVIDOR.\n- O protocolo usa dominios de assinatura versionados; ML-DSA-65 esta apenas previsto, nao habilitado.
+- Assinaturas antigas e nonces repetidos sao recusados.
+- O Cofre de Identidade persiste chaves por aplicativo, revogacoes JWT e nonces atomicos.
+- Eventos e confirmacoes sao isolados pelo sujeito autenticado.
+- As respostas protegidas podem ser assinadas pelo servidor com Ed25519; requer CHAVE_PRIVADA_SERVIDOR.
+- O protocolo usa dominios de assinatura versionados; ML-DSA-65 esta apenas previsto, nao habilitado.
 - Limites independentes sao aplicados por IP e conta.
 - O corpo da requisicao possui tamanho maximo configuravel.
 - CORS usa lista explicita de origens.
@@ -92,4 +102,5 @@ Cada instalacao deve usar sua propria chave privada protegida pelo sistema opera
 - docs/FASE-1.md
 - docs/FASE-2.md
 - docs/FASE-3.md
-- docs/FASE-4.md\n- docs/FASE-5.md
+- docs/FASE-4.md
+- docs/FASE-5.md
