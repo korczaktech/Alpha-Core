@@ -99,6 +99,24 @@ pub fn montar_conteudo_assinado(partes: PartesAssinatura<'_>, corpo: &[u8]) -> V
     .into_bytes()
 }
 
+pub fn montar_conteudo_assinado_legado(partes: PartesAssinatura<'_>, corpo: &[u8]) -> Vec<u8> {
+    let resumo_corpo = Sha256::digest(corpo);
+    let resumo_token = Sha256::digest(partes.token.as_bytes());
+    format!(
+        "{}\\n{}\\n{}\\n{}\\n{}\\n{}\\n{}\\n{}\\n{}",
+        partes.metodo,
+        partes.caminho,
+        partes.aplicativo,
+        partes.versao,
+        partes.identificador_chave,
+        partes.data,
+        partes.nonce,
+        hex::encode(resumo_token),
+        hex::encode(resumo_corpo)
+    )
+    .into_bytes()
+}
+
 pub fn montar_conteudo_resposta_assinada(metodo: &str, caminho: &str, identificador_chave: &str, status: u16, nonce: &str, corpo: &[u8]) -> Vec<u8> {
     let resumo_corpo = Sha256::digest(corpo);
     format!(
