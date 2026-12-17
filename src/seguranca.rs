@@ -101,6 +101,8 @@ mod testes {
         aplicativos.insert("acta".to_owned(), chaves);
 
         Configuracao {
+            mongodb_uri: "mongodb://localhost:27017".to_owned(),
+            mongodb_banco: "alpha_core_teste".to_owned(),
             endereco: "127.0.0.1:8080".parse().unwrap(),
             nivel_log: "info".to_owned(),
             confiar_ip_encaminhado: false,
