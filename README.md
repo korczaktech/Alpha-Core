@@ -2,7 +2,7 @@
 
 Nucleo central do ecossistema K-HUB, desenvolvido em 100% Rust pela Korczak Technologies.
 
-Os aplicativos do K-HUB nao se comunicam diretamente entre si. O Alpha Core centraliza a entrada das requisicoes e sera responsavel pelo roteamento de eventos, sincronizacao incremental e telemetria.
+Os aplicativos do K-HUB nao se comunicam diretamente entre si. O Alpha Core centraliza autenticacao, autorizacao, roteamento de eventos e sincronizacao incremental. O servico armazena metadados e alteracoes leves; nao processa documentos, planilhas ou arquivos binarios.
 
 ## Estado do projeto
 
@@ -10,37 +10,32 @@ Os aplicativos do K-HUB nao se comunicam diretamente entre si. O Alpha Core cent
 - [ ] Fase 0 — Validacao completa da fundacao
 - [x] Fase 1 — Implementacao inicial do Porteiro, Gateway e Seguranca
 - [ ] Fase 1 — Validacao automatizada e operacional
-- [x] Fase 2 — Implementacao do Roteador de Eventos e Barramento
+- [x] Fase 2 — Implementacao inicial do Roteador de Eventos e Barramento
 - [ ] Fase 2 — Validacao automatizada e operacional
-- [ ] Fase 3 — Delta Sync e Sincronizacao
+- [x] Fase 3 — Implementacao inicial do Delta Sync
+- [ ] Fase 3 — Validacao automatizada e operacional
 - [ ] Fase 4 — Telemetria e Governanca Privada
 - [ ] Fase 5 — Identidade, Seguranca Avancada e Consolidacao
 
 ## Tecnologias
 
-- Rust stable.
-- Axum para API HTTP.
-- JWT HS256 para tokens de acesso.
-- Ed25519 para assinatura de requisicoes.
-- Tokio para execucao assincrona.
-- Docker para empacotamento.
-- Render para hospedagem planejada.
-
-## Requisitos
-
 - Rust stable 1.88 ou superior.
-- Cargo.
-- Git.
+- Axum para API HTTP.
+- JWT HS256 e Ed25519 para autenticacao e assinatura.
+- Tokio para execucao assincrona.
+- MongoDB Atlas para persistencia.
+- Docker e Render para empacotamento e hospedagem.
 
-## Configuracao local
+## Configuracao
 
 1. Copie o arquivo de exemplo de ambiente para .env.
 2. Gere um segredo aleatorio com pelo menos 32 bytes para CHAVE_TOKEN.
 3. Cadastre as versoes permitidas em VERSOES_APLICATIVOS.
 4. Cadastre as chaves publicas Ed25519 em CHAVES_PUBLICAS_APLICATIVOS.
-5. Configure as origens web autorizadas em ORIGENS_PERMITIDAS, se houver clientes de navegador.
+5. Configure MONGODB_URI e MONGODB_BANCO.
+6. Configure as origens web autorizadas em ORIGENS_PERMITIDAS, se houver clientes de navegador.
 
-O exemplo de configuracao contem valores ilustrativos e precisa ser substituido antes da inicializacao.
+Os valores do arquivo de exemplo sao ilustrativos e precisam ser substituidos antes da inicializacao. Segredos nao devem ser enviados ao repositorio ou ao chat.
 
 ## Comandos
 
@@ -50,41 +45,42 @@ O exemplo de configuracao contem valores ilustrativos e precisa ser substituido 
     cargo build --release
     cargo run
 
-## Rotas da Fase 1 e 2
+## Rotas
 
 | Metodo | Rota | Funcao |
 |---|---|---|
 | GET | /saude | Verifica se o processo HTTP esta respondendo |
-| POST | /api/v1/gateway/verificar | Valida identidade, permissao e acesso do aplicativo |
-| POST | /api/v1/eventos/inscricoes | Registra os tipos de evento aceitos pelo aplicativo |
-| POST | /api/v1/eventos | Publica um evento para os aplicativos inscritos |
-| POST | /api/v1/eventos/receber | Retira entregas pendentes do aplicativo autenticado |
-| POST | /api/v1/eventos/{id}/confirmar | Confirma o recebimento de uma entrega |
-| POST | /api/v1/eventos/{id}/falhar | Agenda nova tentativa de entrega |
+| POST | /api/v1/gateway/verificar | Valida identidade, permissao e acesso |
+| POST | /api/v1/eventos/inscricoes | Registra os tipos de evento aceitos |
+| POST | /api/v1/eventos | Publica um evento |
+| POST | /api/v1/eventos/receber | Retira entregas pendentes |
+| POST | /api/v1/eventos/{id}/confirmar | Confirma uma entrega |
+| POST | /api/v1/eventos/{id}/falhar | Agenda nova tentativa |
+| POST | /api/v1/sincronizacao/inscricoes | Registra os recursos acompanhados |
+| POST | /api/v1/sincronizacao/deltas | Publica uma alteracao incremental |
+| POST | /api/v1/sincronizacao/consultar | Consulta alteracoes posteriores ao cursor |
 
 ## Seguranca
 
-- O servidor exige JWT valido.
-- O token precisa corresponder ao aplicativo informado.
+- Todas as rotas de aplicacao passam pelo Gateway.
+- O token precisa corresponder ao aplicativo informado e possuir permissao especifica.
 - A versao precisa estar explicitamente permitida.
 - A requisicao precisa ser assinada com chave privada Ed25519 correspondente a uma chave publica cadastrada.
 - Assinaturas antigas e nonces repetidos sao recusados.
 - Limites independentes sao aplicados por IP e conta.
 - O corpo da requisicao possui tamanho maximo configuravel.
 - CORS usa lista explicita de origens.
-- O endpoint de saude nao disponibiliza dados administrativos.\n- O barramento persiste eventos e inscricoes no MongoDB Atlas.\n- Entregas sao reservadas atomicamente e confirmadas pelo aplicativo destinatario.\n- Acesso ao barramento exige a permissao eventos:acessar.
+- A rota de saude nao disponibiliza dados administrativos.
+- Eventos e deltas sao persistidos no MongoDB Atlas e possuem indices de idempotencia e expiracao.
+- Os aplicativos recebem somente eventos e deltas destinados a eles.
 
-As chaves privadas dos aplicativos nao devem ser embutidas como segredo compartilhado em todos os binarios. Cada instalacao deve usar sua propria chave privada protegida pelo sistema operacional. O servidor recebe apenas a chave publica correspondente.
-
-## Implantacao
-
-O Dockerfile e o render.yaml preparam o servico para o Render. Antes de implantar, configure os segredos e os registros de versoes e chaves publicas no ambiente do servico.
-
-A Fase 2 utiliza MongoDB Atlas para persistencia do barramento. O cadastro persistente de identidades, chaves e revogacoes sera definido nas fases posteriores.
+Cada instalacao deve usar sua propria chave privada protegida pelo sistema operacional. O servidor recebe apenas a chave publica correspondente.
 
 ## Documentacao
 
 - docs/ARCHITECTURE.md
 - docs/ENVIRONMENT.md
 - docs/PHASE-0.md
-- docs/FASE-1.md\n- docs/FASE-2.md
+- docs/FASE-1.md
+- docs/FASE-2.md
+- docs/FASE-3.md
