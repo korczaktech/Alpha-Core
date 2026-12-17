@@ -6,7 +6,7 @@ use axum::Json;
 use axum::body::{Body, to_bytes};
 use axum::extract::{ConnectInfo, State};
 use axum::http::{
-    HeaderMap, Request, StatusCode,
+    HeaderMap, HeaderValue, Request, StatusCode,
     header::{AUTHORIZATION, CONTENT_TYPE},
 };
 use axum::middleware::Next;
@@ -17,7 +17,7 @@ use crate::eventos::ServicoEventos;
 use crate::identidades::ServicoIdentidades;
 use crate::limites::{Limitador, ProtetorRepeticao};
 use crate::modelos::{IdentidadeAutenticada, RespostaErro};
-use crate::seguranca::{PartesAssinatura, data_dentro_da_validade, montar_conteudo_assinado, validade_nonce, validar_assinatura, validar_token};
+use crate::seguranca::{PartesAssinatura, assinar_resposta, data_dentro_da_validade, montar_conteudo_assinado, validade_nonce, validar_assinatura, validar_token};
 use crate::sincronizacao::ServicoSincronizacao;
 use crate::telemetria::ServicoTelemetria;
 
@@ -68,7 +68,8 @@ impl EstadoAplicacao {
 
 pub async fn validar_requisicao(State(estado): State<EstadoAplicacao>, requisicao: Request<Body>, proxima: Next) -> Response {
     let metodo = requisicao.method().as_str().to_owned();
-    let caminho = requisicao.uri().path().to_owned();
+    let caminho = requisicao.uri().path_and_query().map(|valor| valor.as_str()).unwrap_or(requisicao.uri().path()).to_owned();
+    let nonce_resposta = ler_cabecalho(requisicao.headers(), "x-nonce").unwrap_or_default();
     let aplicativo_informado = ler_cabecalho(requisicao.headers(), "x-aplicativo").unwrap_or_default();
     let versao_informada = ler_cabecalho(requisicao.headers(), "x-versao-aplicativo").unwrap_or_default();
     let (aplicativo, versao) = match estado.configuracao.versoes_aplicativos.get(&aplicativo_informado) {
@@ -84,11 +85,53 @@ pub async fn validar_requisicao(State(estado): State<EstadoAplicacao>, requisica
     };
     let inicio = Instant::now();
     let resposta = validar_requisicao_interna(State(estado.clone()), requisicao, proxima).await;
+    let resposta = if estado.configuracao.chave_privada_servidor.is_some() {
+        assinar_resposta_http(&estado, &metodo, &caminho, &nonce_resposta, resposta).await
+    } else {
+        resposta
+    };
     if let Some(telemetria) = &estado.telemetria {
         let latencia = inicio.elapsed().as_micros().min(u128::from(u64::MAX)) as u64;
         telemetria.registrar_requisicao(&aplicativo, &versao, &metodo, &caminho, resposta.status().as_u16(), latencia);
     }
     resposta
+}
+
+async fn assinar_resposta_http(
+    estado: &EstadoAplicacao,
+    metodo: &str,
+    caminho: &str,
+    nonce: &str,
+    resposta: Response,
+) -> Response {
+    let (mut partes, corpo) = resposta.into_parts();
+    let bytes = match to_bytes(corpo, 8 * 1024 * 1024).await {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            return resposta_erro(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "resposta_muito_grande",
+                "A resposta ultrapassou o limite de assinatura",
+            );
+        }
+    };
+    let Some(assinatura) = assinar_resposta(
+        &estado.configuracao,
+        metodo,
+        caminho,
+        partes.status.as_u16(),
+        nonce,
+        &bytes,
+    ) else {
+        return Response::from_parts(partes, Body::from(bytes));
+    };
+    let Ok(assinatura) = HeaderValue::from_str(&assinatura) else {
+        return resposta_erro(StatusCode::INTERNAL_SERVER_ERROR, "falha_assinatura_servidor", "Nao foi possivel assinar a resposta");
+    };
+    partes.headers.insert("x-assinatura-servidor", assinatura);
+    partes.headers.insert("x-chave-servidor-id", HeaderValue::from_str(&estado.configuracao.identificador_chave_servidor).unwrap_or_else(|_| HeaderValue::from_static("alpha-core")));
+    partes.headers.insert("x-algoritmo-servidor", HeaderValue::from_static("Ed25519"));
+    Response::from_parts(partes, Body::from(bytes))
 }
 
 async fn validar_requisicao_interna(State(estado): State<EstadoAplicacao>, requisicao: Request<Body>, proxima: Next) -> Response {
