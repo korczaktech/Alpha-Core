@@ -582,6 +582,8 @@ mod testes {
             sujeitos_fundadores: HashSet::from(["fundador-teste".to_owned()]),
             intervalo_telemetria_segundos: 60,
             retencao_telemetria_dias: 90,
+            identificador_chave_servidor: "alpha-core-teste".to_owned(),
+            chave_privada_servidor: None,
         };
 
         (configuracao, chave)
