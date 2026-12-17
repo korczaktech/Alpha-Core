@@ -95,6 +95,7 @@ O token precisa conter a permissao gateway:acessar e o campo chave_id precisa co
 
 ## Limites e pontos de atencao
 
+- O servidor usa o runtime Tokio de uma unica thread para reduzir o custo de execucao na infraestrutura de CPU limitada.
 - Os contadores e nonces desta fase ficam em memoria. Reiniciar a instancia reinicia esses registros.
 - Em multiplas instancias, os limites nao sao globais. Um armazenamento compartilhado podera ser considerado em uma fase posterior.
 - O endereco de conexao e usado para o limite por IP. No Render, CONFIAR_IP_ENCAMINHADO ativa a leitura do cabecalho CF-Connecting-IP fornecido pela camada de entrada Cloudflare. Nao use X-Forwarded-For como fonte isolada de identidade de rede, pois valores anteriores da cadeia podem ser enviados pelo cliente.
