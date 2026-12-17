@@ -11,13 +11,13 @@ O banco configurado em MONGODB_BANCO utiliza duas colecoes:
 - deltas: registro imutavel de cada alteracao, com origem, destinos autorizados, recurso, identificador do recurso, operacao, versao, dados leves, data de criacao e expiracao.
 - inscricoes_sincronizacao: recursos que cada aplicativo deseja acompanhar.
 
-Os indices cobrem idempotencia por origem, consulta por destinatario e cursor, expiracao TTL e unicidade das inscricoes por aplicativo e recurso. O servico reutiliza o mesmo cliente MongoDB da Fase 2 para evitar pools de conexao duplicados.
+Os indices cobrem idempotencia por conta e origem, consulta por destinatario, conta e cursor, expiracao TTL e unicidade das inscricoes por aplicativo e recurso. O servico reutiliza o mesmo cliente MongoDB da Fase 2 para evitar pools de conexao duplicados.
 
 ## Autorizacao
 
 Todas as rotas passam pelo Gateway da Fase 1. O token precisa conter sincronizacao:acessar ou admin:*.
 
-A origem e obtida exclusivamente da identidade validada pelo Gateway. O cliente nao pode publicar em nome de outro aplicativo. Um aplicativo recebe somente deltas cuja lista de destinos contenha seu proprio identificador. A origem nunca recebe a propria alteracao.
+A origem e a conta (sujeito) sao obtidas exclusivamente da identidade validada pelo Gateway. O cliente nao pode publicar em nome de outro aplicativo ou conta. Um aplicativo recebe somente deltas cuja lista de destinos contenha seu proprio identificador e cujo sujeito corresponda a conta autenticada. A origem nunca recebe a propria alteracao. Isso impede que uma conta receba alteracoes de outra conta que use o mesmo aplicativo.
 
 ## Rotas
 
@@ -59,7 +59,7 @@ Operacoes aceitas: criado, atualizado e removido. A versao precisa ser maior que
 
 O destinatario e opcional. Quando omitido, a alteracao e encaminhada a todos os aplicativos inscritos no recurso. Quando informado, somente esse aplicativo pode receber a alteracao, desde que esteja inscrito. O aplicativo de origem e sempre excluido.
 
-A chave de idempotencia e unica por origem. Repetir uma publicacao retorna o identificador do delta original, sem criar uma segunda alteracao. A validade padrao e de 30 dias e o valor aceito e limitado entre 60 segundos e 30 dias.
+A chave de idempotencia e unica por conta e origem. Repetir uma publicacao retorna o identificador do delta original, sem criar uma segunda alteracao. A validade padrao e de 30 dias e o valor aceito e limitado entre 60 segundos e 30 dias.
 
 ## Consulta incremental e cursores
 
@@ -70,7 +70,7 @@ Corpo:
       "limite": 50
     }
 
-Na primeira consulta, cursor pode ser null ou omitido. O limite padrao e 50 e o maximo e 100. O servidor retorna deltas em ordem crescente de identificador, o cursor anterior, o proximo cursor e o indicador mais_dados.
+Na primeira consulta, cursor pode ser null ou omitido. O limite padrao e 50 e o maximo e 100. O servidor filtra pelo aplicativo destinatario e pela conta autenticada e retorna deltas em ordem crescente de identificador, o cursor anterior, o proximo cursor e o indicador mais_dados.
 
 O cursor e o identificador BSON ObjectId do ultimo delta entregue. Cada instalacao do aplicativo deve manter seu proprio cursor localmente. O cliente so deve persistir o proximo_cursor depois de aplicar com sucesso todos os deltas daquela pagina. Se a aplicacao falhar, deve repetir a consulta usando o cursor anterior. Isso torna a leitura repetivel e evita avancar o cursor antes de aplicar as alteracoes.
 
@@ -84,7 +84,7 @@ Quando mais_dados for true, o cliente deve consultar a proxima pagina usando pro
 - Cada consulta retorna no maximo 100 deltas.
 - Cada aplicativo pode registrar ate 50 recursos.
 - A consulta usa indice por destino e cursor; nao carrega deltas de outros aplicativos para a resposta.
-- Os cursores sao locais por instalacao. Perder o cursor exige uma sincronizacao completa feita pelo proprio aplicativo a partir de sua fonte de dados; o Delta Sync nao substitui snapshots iniciais.
+- Os cursores sao locais por instalacao e conta. Perder o cursor exige uma sincronizacao completa feita pelo proprio aplicativo a partir de sua fonte de dados; o Delta Sync nao substitui snapshots iniciais.
 - O ObjectId ordena os deltas para paginacao. Essa ordem nao representa uma garantia de ordenacao de negocio entre publicacoes concorrentes de varias instancias. Os aplicativos devem validar a versao do recurso antes de aplicar uma alteracao.
 
 ## Codigos HTTP
