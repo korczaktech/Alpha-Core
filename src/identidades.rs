@@ -330,8 +330,6 @@ mod testes {
         use std::collections::{HashMap, HashSet};
         use std::time::Duration;
 
-        use ed25519_dalek::{Signer, SigningKey};
-        use mongodb::Client;
         use uuid::Uuid;
 
         let uri = std::env::var("MONGODB_URI_TESTE").expect("Configure MONGODB_URI_TESTE");
