@@ -135,8 +135,11 @@ impl ServicoEventos {
     }
 
     pub async fn inscrever(&self, aplicativo: &str, tipos: Vec<String>) -> Result<usize, String> {
-        if tipos.is_empty() || tipos.len() > 50 {
-            return Err("Informe entre 1 e 50 tipos de evento".to_owned());
+        if tipos.len() > 50 {
+            return Err("Informe no maximo 50 tipos de evento".to_owned());
+        }
+        for tipo in &tipos {
+            validar_tipo(tipo)?;
         }
         let agora = agora();
         self.inscricoes.update_many(
@@ -145,7 +148,6 @@ impl ServicoEventos {
         ).await.map_err(|erro| format!("Falha ao atualizar inscricoes: {erro}"))?;
         let mut total = 0;
         for tipo in tipos {
-            validar_tipo(&tipo)?;
             let id = format!("{aplicativo}:{tipo}");
             self.inscricoes
                 .update_one(
@@ -615,6 +617,24 @@ fn validar_tipo(tipo: &str) -> Result<(), String> {
         return Err("O tipo do evento possui formato invalido".to_owned());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn aceita_tipos_de_evento_validos() {
+        assert!(validar_tipo("vault.arquivo_criado").is_ok());
+        assert!(validar_tipo("acta-tarefa.atualizada").is_ok());
+    }
+
+    #[test]
+    fn rejeita_tipos_de_evento_invalidos() {
+        assert!(validar_tipo("").is_err());
+        assert!(validar_tipo("evento invalido").is_err());
+        assert!(validar_tipo("evento/invalido").is_err());
+    }
 }
 
 fn agora() -> i64 {
