@@ -168,7 +168,11 @@ async fn publicar_delta(
 ) -> Result<Json<ResultadoPublicacaoDelta>, (StatusCode, Json<RespostaErro>)> {
     validar_permissao_sincronizacao(&identidade)?;
     let servico = obter_sincronizacao(&estado)?;
-    servico.publicar(&identidade.aplicativo, &identidade.sujeito, pedido).await.map(Json).map_err(erro_sincronizacao)
+    servico
+        .publicar(&identidade.aplicativo, &identidade.sujeito, pedido)
+        .await
+        .map(Json)
+        .map_err(erro_sincronizacao)
 }
 
 async fn consultar_deltas(
@@ -178,7 +182,11 @@ async fn consultar_deltas(
 ) -> Result<Json<ResultadoConsultaDeltas>, (StatusCode, Json<RespostaErro>)> {
     validar_permissao_sincronizacao(&identidade)?;
     let servico = obter_sincronizacao(&estado)?;
-    servico.consultar(&identidade.aplicativo, &identidade.sujeito, consulta).await.map(Json).map_err(erro_sincronizacao)
+    servico
+        .consultar(&identidade.aplicativo, &identidade.sujeito, consulta)
+        .await
+        .map(Json)
+        .map_err(erro_sincronizacao)
 }
 
 async fn confirmar_evento(
