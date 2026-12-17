@@ -53,30 +53,6 @@ pub async fn validar_requisicao(
         }
     };
 
-    let tipo_conteudo = partes
-        .headers
-        .get(CONTENT_TYPE)
-        .and_then(|valor| valor.to_str().ok())
-        .and_then(|valor| valor.split(';').next())
-        .map(str::trim);
-
-    if !tipo_conteudo.is_some_and(|valor| valor.eq_ignore_ascii_case("application/json")) {
-        return resposta_erro(
-            StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            "tipo_de_conteudo_invalido",
-            "O corpo da requisicao precisa usar application/json",
-        );
-    }
-
-    let documento = serde_json::from_slice::<serde_json::Value>(&bytes_corpo);
-    if !documento.is_ok_and(|valor| valor.is_object()) {
-        return resposta_erro(
-            StatusCode::BAD_REQUEST,
-            "json_invalido",
-            "O corpo da requisicao precisa ser um objeto JSON valido",
-        );
-    }
-
     let endereco_ip_encaminhado = if estado.configuracao.confiar_ip_encaminhado {
         partes
             .headers
@@ -111,6 +87,30 @@ pub async fn validar_requisicao(
             StatusCode::TOO_MANY_REQUESTS,
             "limite_por_ip",
             "O limite de requisicoes desta origem foi atingido",
+        );
+    }
+
+    let tipo_conteudo = partes
+        .headers
+        .get(CONTENT_TYPE)
+        .and_then(|valor| valor.to_str().ok())
+        .and_then(|valor| valor.split(';').next())
+        .map(str::trim);
+
+    if tipo_conteudo.is_none_or(|valor| !valor.eq_ignore_ascii_case("application/json")) {
+        return resposta_erro(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "tipo_de_conteudo_invalido",
+            "O corpo da requisicao precisa usar application/json",
+        );
+    }
+
+    let documento = serde_json::from_slice::<serde_json::Value>(&bytes_corpo);
+    if !documento.is_ok_and(|valor| valor.is_object()) {
+        return resposta_erro(
+            StatusCode::BAD_REQUEST,
+            "json_invalido",
+            "O corpo da requisicao precisa ser um objeto JSON valido",
         );
     }
 
