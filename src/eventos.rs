@@ -8,7 +8,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::configuracao::Configuracao;
 
 #[derive(Clone)]
 pub struct ServicoEventos {
@@ -87,8 +86,8 @@ pub struct ResultadoOperacao {
 }
 
 impl ServicoEventos {
-    pub async fn conectar(cliente: &Client, configuracao: &Configuracao) -> Result<Arc<Self>, String> {
-        let banco = cliente.database(&configuracao.mongodb_banco);
+    pub async fn conectar(cliente: &Client, nome_banco: &str) -> Result<Arc<Self>, String> {
+        let banco = cliente.database(nome_banco);
         let eventos = banco.collection::<DocumentoEvento>("eventos");
         let inscricoes = banco.collection::<DocumentoInscricao>("inscricoes_eventos");
 
