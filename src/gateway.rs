@@ -14,6 +14,7 @@ use axum::response::{IntoResponse, Response};
 
 use crate::configuracao::Configuracao;
 use crate::eventos::ServicoEventos;
+use crate::identidades::ServicoIdentidades;
 use crate::limites::{Limitador, ProtetorRepeticao};
 use crate::modelos::{IdentidadeAutenticada, RespostaErro};
 use crate::seguranca::{PartesAssinatura, data_dentro_da_validade, montar_conteudo_assinado, validade_nonce, validar_assinatura, validar_token};
@@ -28,6 +29,7 @@ pub struct EstadoAplicacao {
     pub eventos: Option<Arc<ServicoEventos>>,
     pub sincronizacao: Option<Arc<ServicoSincronizacao>>,
     pub telemetria: Option<Arc<ServicoTelemetria>>,
+    pub identidades: Option<Arc<ServicoIdentidades>>,
 }
 
 impl EstadoAplicacao {
@@ -39,6 +41,7 @@ impl EstadoAplicacao {
             eventos: None,
             sincronizacao: None,
             telemetria: None,
+            identidades: None,
         }
     }
 
@@ -54,6 +57,11 @@ impl EstadoAplicacao {
 
     pub fn com_telemetria(mut self, telemetria: Arc<ServicoTelemetria>) -> Self {
         self.telemetria = Some(telemetria);
+        self
+    }
+
+    pub fn com_identidades(mut self, identidades: Arc<ServicoIdentidades>) -> Self {
+        self.identidades = Some(identidades);
         self
     }
 }
@@ -209,6 +217,14 @@ async fn validar_requisicao_interna(State(estado): State<EstadoAplicacao>, requi
         }
     };
 
+    if let (Some(identidades), Some(identificador)) = (&estado.identidades, &dados_token.identificador_token) {
+        match identidades.token_revogado(identificador).await {
+            Ok(true) => return resposta_erro(StatusCode::UNAUTHORIZED, "token_revogado", "O token foi revogado"),
+            Ok(false) => {}
+            Err(_) => return resposta_erro(StatusCode::SERVICE_UNAVAILABLE, "cofre_indisponivel", "Nao foi possivel validar o estado da identidade"),
+        }
+    }
+
     if dados_token.aplicativo != aplicativo {
         return resposta_erro(
             StatusCode::FORBIDDEN,
@@ -328,7 +344,12 @@ async fn validar_requisicao_interna(State(estado): State<EstadoAplicacao>, requi
         &bytes_corpo,
     );
 
-    if validar_assinatura(&estado.configuracao, &aplicativo, &identificador_chave, &assinatura, &conteudo_assinado).is_err() {
+    let assinatura_valida = if let Some(identidades) = &estado.identidades {
+        identidades.validar_assinatura(&aplicativo, &identificador_chave, &assinatura, &conteudo_assinado).await
+    } else {
+        validar_assinatura(&estado.configuracao, &aplicativo, &identificador_chave, &assinatura, &conteudo_assinado)
+    };
+    if assinatura_valida.is_err() {
         return resposta_erro(
             StatusCode::UNAUTHORIZED,
             "assinatura_invalida",
