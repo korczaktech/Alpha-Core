@@ -24,6 +24,7 @@ pub struct DadosToken {
 pub struct IdentidadeAutenticada {
     pub sujeito: String,
     pub aplicativo: String,
+    pub versao: String,
     pub permissoes: Vec<String>,
     pub plano: Option<String>,
 }
