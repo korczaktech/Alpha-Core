@@ -388,7 +388,6 @@ mod testes {
     }
 
     #[test]
-    #[test]
     fn aceita_operacoes_de_delta_validas() {
         assert!(validar_operacao("criado").is_ok());
         assert!(validar_operacao("atualizado").is_ok());
@@ -410,6 +409,7 @@ mod testes {
         assert!(validar_idempotencia(&"x".repeat(129)).is_err());
     }
 
+    #[test]
     fn valida_cursor_object_id() {
         assert!(validar_cursor("507f1f77bcf86cd799439011").is_ok());
         assert!(validar_cursor("cursor-invalido").is_err());
