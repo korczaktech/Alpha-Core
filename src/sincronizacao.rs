@@ -25,6 +25,7 @@ struct DocumentoDelta {
     #[serde(rename = "_id")]
     id: ObjectId,
     origem: String,
+    sujeito: String,
     destinos: Vec<String>,
     recurso: String,
     recurso_id: String,
@@ -104,7 +105,7 @@ impl ServicoSincronizacao {
         let inscricoes = banco.collection::<DocumentoInscricao>("inscricoes_sincronizacao");
 
         let indice_idempotencia = IndexModel::builder()
-            .keys(doc! { "origem": 1, "idempotencia": 1 })
+            .keys(doc! { "sujeito": 1, "origem": 1, "idempotencia": 1 })
             .options(IndexOptions::builder().unique(true).name("delta_idempotencia".to_owned()).build())
             .build();
         deltas
@@ -180,7 +181,7 @@ impl ServicoSincronizacao {
         Ok(recursos.len())
     }
 
-    pub async fn publicar(&self, origem: &str, novo: NovoDelta) -> Result<ResultadoPublicacaoDelta, String> {
+    pub async fn publicar(&self, origem: &str, sujeito: &str, novo: NovoDelta) -> Result<ResultadoPublicacaoDelta, String> {
         validar_nome(&novo.recurso, "recurso")?;
         validar_nome(&novo.recurso_id, "identificador do recurso")?;
         if !matches!(novo.operacao.as_str(), "criado" | "atualizado" | "removido") {
@@ -203,7 +204,7 @@ impl ServicoSincronizacao {
 
         if let Some(existente) = self
             .deltas
-            .find_one(doc! { "origem": origem, "idempotencia": &novo.chave_idempotencia })
+            .find_one(doc! { "sujeito": sujeito, "origem": origem, "idempotencia": &novo.chave_idempotencia })
             .await
             .map_err(|erro| format!("Falha ao consultar idempotencia do delta: {erro}"))?
         {
@@ -240,6 +241,7 @@ impl ServicoSincronizacao {
         let documento = DocumentoDelta {
             id: ObjectId::new(),
             origem: origem.to_owned(),
+            sujeito: sujeito.to_owned(),
             destinos: destinos.clone(),
             recurso: novo.recurso,
             recurso_id: novo.recurso_id,
@@ -262,7 +264,7 @@ impl ServicoSincronizacao {
             Err(erro) if erro.to_string().contains("E11000") => {
                 let existente = self
                     .deltas
-                    .find_one(doc! { "origem": origem, "idempotencia": &chave_idempotencia })
+                    .find_one(doc! { "sujeito": sujeito, "origem": origem, "idempotencia": &chave_idempotencia })
                     .await
                     .map_err(|consulta| format!("Falha ao recuperar delta repetido: {consulta}"))?;
                 let Some(existente) = existente else {
@@ -278,10 +280,10 @@ impl ServicoSincronizacao {
         }
     }
 
-    pub async fn consultar(&self, aplicativo: &str, consulta: ConsultaDeltas) -> Result<ResultadoConsultaDeltas, String> {
+    pub async fn consultar(&self, aplicativo: &str, sujeito: &str, consulta: ConsultaDeltas) -> Result<ResultadoConsultaDeltas, String> {
         let cursor = consulta.cursor.as_deref().map(validar_cursor).transpose()?;
         let limite = consulta.limite.unwrap_or(50).clamp(1, LIMITE_MAXIMO);
-        let mut filtro: Document = doc! { "destinos": aplicativo };
+        let mut filtro: Document = doc! { "destinos": aplicativo, "sujeito": sujeito };
         if let Some(cursor) = cursor {
             filtro.insert("_id", doc! { "$gt": cursor });
         }
