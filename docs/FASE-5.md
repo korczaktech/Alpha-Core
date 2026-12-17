@@ -80,7 +80,7 @@ Tokens destinados a revogacao precisam incluir o claim JWT `jti`, unico e com 16
 
 As requisicoes usam Ed25519, JWT, identificador de chave, data, nonce e hash SHA-256 do corpo. O conteudo canonico inclui o dominio `ALPHA-CORE-REQUEST-V1`, metodo, caminho e query, aplicativo, versao, identificador da chave, data, nonce, hash do token e hash do corpo.
 
-A mudanca do dominio canonico exige que os clientes atualizem a rotina de assinatura antes de utilizar esta versao do Gateway.
+Clientes novos enviam `x-versao-assinatura: 1`. Para evitar indisponibilidade durante a migracao, a versao sem cabecalho continua usando o formato anterior quando `ACEITAR_ASSINATURA_LEGADA=true`. Depois que todos os clientes K-HUB migrarem, defina essa variavel como `false`; requisicoes antigas passam a receber HTTP 426.
 
 ### Servidor para aplicativo
 
@@ -92,7 +92,7 @@ Quando `CHAVE_PRIVADA_SERVIDOR` esta configurada, todas as respostas das rotas p
 
 A assinatura cobre o dominio `ALPHA-CORE-RESPONSE-V1`, metodo, caminho e query, status HTTP, nonce da requisicao e hash SHA-256 do corpo. O cliente obtem a chave publica em `/api/v1/identidades/chave-servidor` e deve validar a assinatura antes de aceitar a resposta.
 
-A chave privada do servidor e uma semente Ed25519 de 32 bytes em Base64. Ela deve ser configurada como segredo no ambiente de execucao, nunca no repositorio.
+As respostas incluem `x-versao-assinatura-servidor: 1`. A chave privada do servidor e uma semente Ed25519 de 32 bytes em Base64. Ela deve ser configurada como segredo no ambiente de execucao, nunca no repositorio.
 
 ## Isolamento por conta
 
@@ -186,7 +186,7 @@ MONGODB_URI_TESTE="SUA_URI_DE_TESTE" cargo test --workspace --all-targets --all-
 - [x] Falha fechada quando o Cofre de Identidade esta indisponivel.
 - [x] Documentacao de compatibilidade, rotacao, configuracao e preparacao pos-quantica.
 - [ ] Configurar a chave privada do servidor no Render e validar assinatura de resposta em producao.
-- [ ] Atualizar os clientes K-HUB para o protocolo de assinatura `ALPHA-CORE-REQUEST-V1` e verificacao de resposta.
+- [ ] Migrar os clientes K-HUB para `x-versao-assinatura: 1` e verificacao de resposta; depois desabilitar `ACEITAR_ASSINATURA_LEGADA`.
 - [ ] Executar os testes de integracao em MongoDB descartavel.
 - [ ] Executar testes de carga no ambiente de hospedagem e registrar CPU, memoria, latencia e limites.
 
