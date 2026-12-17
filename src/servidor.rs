@@ -221,7 +221,7 @@ async fn registrar_heartbeat(
         return Err(resposta_evento(StatusCode::FORBIDDEN, "permissao_insuficiente", "O token nao pode enviar heartbeat"));
     }
     let servico = obter_telemetria(&estado)?;
-    servico.registrar_heartbeat(&identidade.aplicativo, "versao-autenticada").await.map_err(erro_telemetria)?;
+    servico.registrar_heartbeat(&identidade.aplicativo, &identidade.versao).await.map_err(erro_telemetria)?;
     Ok(Json(ResultadoOperacao { concluido: true }))
 }
 
@@ -583,6 +583,7 @@ mod testes {
         let identidade = IdentidadeAutenticada {
             sujeito: "fundador-teste".to_owned(),
             aplicativo: "alpha-admin".to_owned(),
+            versao: "1.0.0".to_owned(),
             permissoes: vec!["telemetria:ler".to_owned()],
             plano: Some("fundador".to_owned()),
         };
@@ -591,6 +592,7 @@ mod testes {
         let usuario_comum = IdentidadeAutenticada {
             sujeito: "conta-comum".to_owned(),
             aplicativo: "alpha-admin".to_owned(),
+            versao: "1.0.0".to_owned(),
             permissoes: vec!["telemetria:ler".to_owned()],
             plano: None,
         };
@@ -599,6 +601,7 @@ mod testes {
         let app_comum = IdentidadeAutenticada {
             sujeito: "fundador-teste".to_owned(),
             aplicativo: "acta".to_owned(),
+            versao: "1.0.0".to_owned(),
             permissoes: vec!["telemetria:ler".to_owned()],
             plano: None,
         };
