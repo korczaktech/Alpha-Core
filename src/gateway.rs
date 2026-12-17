@@ -236,8 +236,7 @@ pub async fn validar_requisicao(
 
     let agora = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|duracao| duracao.as_secs() as i64)
-        .unwrap_or_default();
+        .map_or(0, |duracao| duracao.as_secs() as i64);
 
     if !data_dentro_da_validade(
         data,
@@ -262,8 +261,7 @@ pub async fn validar_requisicao(
         }
     };
 
-    if nonce.len() < 16
-        || nonce.len() > 128
+    if !(16..=128).contains(&nonce.len())
         || !nonce
             .bytes()
             .all(|caractere| caractere.is_ascii_alphanumeric() || caractere == b'-' || caractere == b'_')
