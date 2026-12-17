@@ -18,6 +18,8 @@ pub struct DadosToken {
     pub audiencia: String,
     #[serde(default)]
     pub plano: Option<String>,
+    #[serde(default, rename = "jti")]
+    pub identificador_token: Option<String>,
 }
 
 #[derive(Clone, Debug)]
