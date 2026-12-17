@@ -28,7 +28,7 @@ A coleta e feita no Gateway em memoria. Um processo assincrono agrega os contado
 3. Depois da autenticacao, o sujeito e o plano sao contabilizados em memoria. O identificador do sujeito nao e gravado no MongoDB.
 4. O coletor troca o acumulador ativo por um novo e persiste um unico documento agregado. Se a gravacao falhar, os contadores retirados sao mesclados de volta ao acumulador.
 5. O MongoDB remove os resumos apos o periodo de retencao configurado.
-6. Cada aplicativo pode enviar heartbeat assinado. O ultimo sinal e atualizado por aplicativo, sem criar um documento para cada requisicao. O aplicativo informa seu proprio estado; o Alpha Core nao inspeciona os processos internos do cliente.
+6. Cada aplicativo pode enviar heartbeat assinado. O ultimo sinal e atualizado por aplicativo, sem criar um documento para cada requisicao. O aplicativo informa seu proprio estado (`operacional` ou `degradado`); quando nao existe sinal valido nos ultimos 180 segundos, o estado retornado e `sem_sinal`. O Alpha Core nao inspeciona os processos internos do cliente.
 
 A telemetria limita a cardinalidade das dimensoes mantidas em memoria. Rotas com identificadores variaveis sao normalizadas. Corpos, tokens, assinaturas, IPs e identificadores de conta nao sao persistidos pela telemetria.
 
