@@ -1,6 +1,6 @@
 use std::net::SocketAddr;
 
-use axum::extract::Extension;
+use axum::extract::{Extension, Path, Query, State};
 use axum::http::{header::AUTHORIZATION, HeaderName, Method};
 use axum::middleware;
 use axum::routing::{get, post};
@@ -10,8 +10,9 @@ use tower_http::trace::TraceLayer;
 use tracing_subscriber::EnvFilter;
 
 use crate::configuracao::Configuracao;
+use crate::eventos::{EventoRecebido, LimiteConsulta, NovaInscricao, NovoEvento, ResultadoOperacao, ResultadoPublicacao, ServicoEventos};
 use crate::gateway::{validar_requisicao, EstadoAplicacao};
-use crate::modelos::{IdentidadeAutenticada, RespostaGateway, RespostaSaude};
+use crate::modelos::{IdentidadeAutenticada, RespostaErro, RespostaGateway, RespostaSaude};
 use crate::{NOME_SERVICO, VERSAO_SERVICO};
 
 pub async fn executar() -> Result<(), String> {
@@ -26,7 +27,8 @@ pub async fn executar() -> Result<(), String> {
         .init();
 
     let endereco = configuracao.endereco;
-    let aplicacao = construir_aplicacao(configuracao);
+    let eventos = ServicoEventos::conectar(&configuracao).await?;
+    let aplicacao = construir_aplicacao_com_eventos(configuracao, eventos);
 
     let ouvinte = tokio::net::TcpListener::bind(endereco)
         .await
@@ -44,12 +46,27 @@ pub async fn executar() -> Result<(), String> {
 }
 
 fn construir_aplicacao(configuracao: Configuracao) -> Router {
+    construir_aplicacao_com_eventos(configuracao, None)
+}
+
+fn construir_aplicacao_com_eventos(
+    configuracao: Configuracao,
+    eventos: Option<std::sync::Arc<ServicoEventos>>,
+) -> Router {
     let tamanho_maximo = configuracao.tamanho_maximo_corpo;
     let origens = configuracao.origens_permitidas.clone();
-    let estado = EstadoAplicacao::novo(configuracao);
+    let estado = match eventos {
+        Some(eventos) => EstadoAplicacao::novo(configuracao).com_eventos(eventos),
+        None => EstadoAplicacao::novo(configuracao),
+    };
 
     let rotas_protegidas = Router::new()
         .route("/api/v1/gateway/verificar", post(verificar_acesso))
+        .route("/api/v1/eventos/inscricoes", post(inscrever_eventos))
+        .route("/api/v1/eventos", post(publicar_evento))
+        .route("/api/v1/eventos/receber", get(receber_eventos))
+        .route("/api/v1/eventos/:id/confirmar", post(confirmar_evento))
+        .route("/api/v1/eventos/:id/falhar", post(registrar_falha_evento))
         .route_layer(middleware::from_fn_with_state(
             estado.clone(),
             validar_requisicao,
@@ -96,6 +113,106 @@ async fn verificar_acesso(
         aplicativo: identidade.aplicativo,
         permissoes: identidade.permissoes,
     })
+}
+
+
+async fn inscrever_eventos(
+    State(estado): State<EstadoAplicacao>,
+    Extension(identidade): Extension<IdentidadeAutenticada>,
+    Json(pedido): Json<NovaInscricao>,
+) -> Result<Json<ResultadoOperacao>, (StatusCode, Json<RespostaErro>)> {
+    validar_permissao(&identidade)?;
+    let servico = obter_eventos(&estado)?;
+    servico.inscrever(&identidade.aplicativo, pedido.tipos).await
+        .map_err(erro_evento)?;
+    Ok(Json(ResultadoOperacao { concluido: true }))
+}
+
+async fn publicar_evento(
+    State(estado): State<EstadoAplicacao>,
+    Extension(identidade): Extension<IdentidadeAutenticada>,
+    Json(pedido): Json<NovoEvento>,
+) -> Result<Json<ResultadoPublicacao>, (StatusCode, Json<RespostaErro>)> {
+    validar_permissao(&identidade)?;
+    let servico = obter_eventos(&estado)?;
+    servico.publicar(&identidade.aplicativo, pedido).await
+        .map(Json)
+        .map_err(erro_evento)
+}
+
+async fn receber_eventos(
+    State(estado): State<EstadoAplicacao>,
+    Extension(identidade): Extension<IdentidadeAutenticada>,
+    Query(consulta): Query<LimiteConsulta>,
+) -> Result<Json<Vec<EventoRecebido>>, (StatusCode, Json<RespostaErro>)> {
+    validar_permissao(&identidade)?;
+    let servico = obter_eventos(&estado)?;
+    servico.receber(&identidade.aplicativo, consulta.limite.unwrap_or(10)).await
+        .map(Json)
+        .map_err(erro_evento)
+}
+
+async fn confirmar_evento(
+    State(estado): State<EstadoAplicacao>,
+    Extension(identidade): Extension<IdentidadeAutenticada>,
+    Path(id): Path<String>,
+) -> Result<Json<ResultadoOperacao>, (StatusCode, Json<RespostaErro>)> {
+    validar_permissao(&identidade)?;
+    let servico = obter_eventos(&estado)?;
+    let concluido = servico.confirmar(&identidade.aplicativo, &id).await
+        .map_err(erro_evento)?;
+    if !concluido {
+        return Err(resposta_evento(StatusCode::NOT_FOUND, "evento_nao_encontrado", "O evento nao existe ou nao pertence a este aplicativo"));
+    }
+    Ok(Json(ResultadoOperacao { concluido }))
+}
+
+async fn registrar_falha_evento(
+    State(estado): State<EstadoAplicacao>,
+    Extension(identidade): Extension<IdentidadeAutenticada>,
+    Path(id): Path<String>,
+) -> Result<Json<ResultadoOperacao>, (StatusCode, Json<RespostaErro>)> {
+    validar_permissao(&identidade)?;
+    let servico = obter_eventos(&estado)?;
+    let concluido = servico.falhar(&identidade.aplicativo, &id).await
+        .map_err(erro_evento)?;
+    if !concluido {
+        return Err(resposta_evento(StatusCode::NOT_FOUND, "evento_nao_encontrado", "O evento nao existe ou nao pertence a este aplicativo"));
+    }
+    Ok(Json(ResultadoOperacao { concluido }))
+}
+
+fn obter_eventos(
+    estado: &EstadoAplicacao,
+) -> Result<&ServicoEventos, (StatusCode, Json<RespostaErro>)> {
+    estado.eventos.as_deref().ok_or_else(|| {
+        resposta_evento(StatusCode::SERVICE_UNAVAILABLE, "eventos_indisponiveis", "O barramento de eventos nao esta disponivel")
+    })
+}
+
+fn validar_permissao(
+    identidade: &IdentidadeAutenticada,
+) -> Result<(), (StatusCode, Json<RespostaErro>)> {
+    if identidade.permissoes.iter().any(|permissao| permissao == "eventos:acessar" || permissao == "admin:*") {
+        Ok(())
+    } else {
+        Err(resposta_evento(StatusCode::FORBIDDEN, "permissao_insuficiente", "O token nao possui permissao para acessar o barramento de eventos"))
+    }
+}
+
+fn erro_evento(erro: String) -> (StatusCode, Json<RespostaErro>) {
+    resposta_evento(StatusCode::BAD_REQUEST, "operacao_de_evento_invalida", &erro)
+}
+
+fn resposta_evento(
+    status: StatusCode,
+    codigo: &str,
+    mensagem: &str,
+) -> (StatusCode, Json<RespostaErro>) {
+    (status, Json(RespostaErro {
+        codigo: codigo.to_owned(),
+        mensagem: mensagem.to_owned(),
+    }))
 }
 
 async fn aguardar_encerramento() {
