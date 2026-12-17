@@ -61,8 +61,19 @@ impl EstadoAplicacao {
 pub async fn validar_requisicao(State(estado): State<EstadoAplicacao>, requisicao: Request<Body>, proxima: Next) -> Response {
     let metodo = requisicao.method().as_str().to_owned();
     let caminho = requisicao.uri().path().to_owned();
-    let aplicativo = ler_cabecalho(requisicao.headers(), "x-aplicativo").unwrap_or_else(|| "desconhecido".to_owned());
-    let versao = ler_cabecalho(requisicao.headers(), "x-versao-aplicativo").unwrap_or_else(|| "desconhecida".to_owned());
+    let aplicativo_informado = ler_cabecalho(requisicao.headers(), "x-aplicativo").unwrap_or_default();
+    let versao_informada = ler_cabecalho(requisicao.headers(), "x-versao-aplicativo").unwrap_or_default();
+    let (aplicativo, versao) = match estado.configuracao.versoes_aplicativos.get(&aplicativo_informado) {
+        Some(versoes) => (
+            aplicativo_informado,
+            if versoes.iter().any(|permitida| permitida == &versao_informada) {
+                versao_informada
+            } else {
+                "nao_permitida".to_owned()
+            },
+        ),
+        None => ("desconhecido".to_owned(), "nao_permitida".to_owned()),
+    };
     let inicio = Instant::now();
     let resposta = validar_requisicao_interna(State(estado.clone()), requisicao, proxima).await;
     if let Some(telemetria) = &estado.telemetria {
