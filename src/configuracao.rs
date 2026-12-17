@@ -26,6 +26,7 @@ pub struct Configuracao {
     pub janela_limite_segundos: u64,
     pub tamanho_maximo_corpo: usize,
     pub tolerancia_assinatura_segundos: u64,
+    pub aceitar_assinatura_legada: bool,
     pub aplicativo_administrativo: String,
     pub sujeitos_fundadores: HashSet<String>,
     pub intervalo_telemetria_segundos: u64,
@@ -56,6 +57,9 @@ impl Configuracao {
         {
             return Err("IDENTIFICADOR_CHAVE_SERVIDOR possui formato invalido".to_owned());
         }
+        let aceitar_assinatura_legada = ler_variavel("ACEITAR_ASSINATURA_LEGADA", "true")?
+            .parse::<bool>()
+            .map_err(|erro| format!("ACEITAR_ASSINATURA_LEGADA invalido: {erro}"))?;
         let chave_privada_servidor = match env::var("CHAVE_PRIVADA_SERVIDOR") {
             Ok(valor) if !valor.trim().is_empty() => {
                 let bytes = STANDARD
@@ -162,6 +166,7 @@ impl Configuracao {
             janela_limite_segundos: ler_numero("JANELA_LIMITE_SEGUNDOS", 60)?,
             tamanho_maximo_corpo: ler_numero("TAMANHO_MAXIMO_CORPO_BYTES", 65_536)?,
             tolerancia_assinatura_segundos: ler_numero("TOLERANCIA_ASSINATURA_SEGUNDOS", 300)?,
+            aceitar_assinatura_legada,
             aplicativo_administrativo,
             sujeitos_fundadores,
             intervalo_telemetria_segundos,
