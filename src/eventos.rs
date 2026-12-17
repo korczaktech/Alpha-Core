@@ -281,9 +281,8 @@ impl ServicoEventos {
         Ok(resultado.modified_count == 1)
     }
 
-    pub async fn limpar_expirados(&self, limite: i64) -> Result<u64, String> {
+    pub async fn limpar_expirados(&self, _limite: i64) -> Result<u64, String> {
         let resultado = self.eventos.delete_many(doc! { "expira_em": { "$lte": agora() } })
-            .limit(limite.clamp(1, 1000))
             .await
             .map_err(|erro| format!("Falha ao remover eventos expirados: {erro}"))?;
         Ok(resultado.deleted_count)
