@@ -1,37 +1,42 @@
 # Arquitetura inicial — Alpha Core
 
-## Princípios
+## Principios
 
-1. O Alpha Core é implementado em Rust.
-2. Os aplicativos K-HUB não estabelecem comunicação direta entre si.
-3. Eventos, autorização e sincronização passam pelo Alpha Core.
-4. O backend coordena operações e metadados; não renderiza documentos nem calcula planilhas.
-5. Arquivos binários pesados não devem ser armazenados no MongoDB.
-6. Endpoints administrativos e telemetria privada são isolados das APIs públicas.
-7. Segredos nunca são armazenados no código-fonte ou em arquivos versionados.
+1. O Alpha Core e implementado em Rust.
+2. Os aplicativos K-HUB nao estabelecem comunicacao direta entre si.
+3. Eventos, autorizacao e sincronizacao passam pelo Alpha Core.
+4. O backend coordena operacoes e metadados; nao renderiza documentos nem calcula planilhas.
+5. Arquivos binarios pesados nao devem ser armazenados no MongoDB.
+6. Endpoints administrativos e telemetria privada sao isolados das APIs publicas.
+7. Segredos nunca sao armazenados no codigo-fonte ou em arquivos versionados.
+8. Os aplicativos mantem seus motores de dominio e cursores locais.
 
-## Módulos previstos
+## Modulos
 
-| Módulo | Fase | Responsabilidade |
+| Modulo | Fase | Responsabilidade |
 |---|---:|---|
-| Porteiro / Gateway | 1 | Entrada HTTP, validação, autenticação, autorização, rate limit e política de versões — implementação inicial criada |
-| Roteador de Eventos | 2 | Publicação, assinatura, persistência e entrega de eventos |
-| Delta Sync | 3 | Cursores e entrega incremental de alterações |
-| Telemetria Privada | 4 | Métricas agregadas, saúde e auditoria |
-| Cofre de Identidade | 5 | Identidades, chaves, rotação e segurança avançada |
+| Porteiro / Gateway | 1 | Entrada HTTP, validacao, autenticacao, autorizacao, rate limit e politica de versoes |
+| Roteador de Eventos | 2 | Publicacao, inscricao, persistencia e entrega de eventos |
+| Delta Sync | 3 | Inscricoes de recursos, armazenamento de alteracoes leves, cursores e consulta incremental |
+| Telemetria Privada | 4 | Metricas agregadas, saude e auditoria |
+| Cofre de Identidade | 5 | Identidades, chaves, rotacao e seguranca avancada |
 
 ## Limites de responsabilidade
 
-- O cliente mantém os motores de domínio próprios de cada aplicativo.
-- O Alpha Core valida e coordena requisições, eventos e sincronização.
-- O MongoDB Atlas persiste metadados, eventos, deltas e métricas agregadas.
+- O cliente mantem os motores de dominio proprios de cada aplicativo.
+- O Alpha Core valida e coordena requisicoes, eventos e sincronizacao.
+- O Delta Sync armazena alteracoes pequenas e entrega apenas os deltas destinados ao aplicativo solicitante.
+- O cursor de sincronizacao e mantido por cada instalacao do cliente e so avanca depois da aplicacao bem-sucedida da pagina.
+- O MongoDB Atlas persiste metadados, eventos, deltas e metricas agregadas.
 - O aplicativo Android administrativo consome endpoints privados autenticados.
-- O website temporário é uma ferramenta de teste, não um painel público de telemetria.
+- O website temporario e uma ferramenta de teste, nao um painel publico de telemetria.
 
-## Implantação e recursos
+## Implantacao e recursos
 
-A arquitetura inicial prevê Render Free e MongoDB Atlas Free. Os limites de CPU, memória, armazenamento, conexões e disponibilidade devem ser confirmados no momento da implantação e medidos em testes. Não são tratados como garantias permanentes da plataforma.
+A arquitetura inicial preve Render Free e MongoDB Atlas Free. Os limites de CPU, memoria, armazenamento, conexoes e disponibilidade devem ser confirmados no momento da implantacao e medidos em testes. Nao sao tratados como garantias permanentes da plataforma.
 
-## Estado desta fase
+Os servicos de eventos e sincronizacao reutilizam um unico cliente MongoDB para evitar pools de conexao redundantes.
 
-Esta documentação define os limites e responsabilidades. A implementação dos cinco módulos começa nas fases 1 a 5. A Fase 0 não expõe endpoints nem declara o serviço operacional.
+## Estado
+
+A Fase 0 estabelece a fundacao. As Fases 1 a 5 implementam os modulos funcionais. A implementacao de codigo nao substitui testes de integracao, auditoria ou validacao operacional.
