@@ -207,6 +207,7 @@ mod testes {
             expira_em: agora.saturating_sub(120),
             emissor: "korczaktech".to_owned(),
             audiencia: "alpha-core".to_owned(),
+            plano: None,
         };
         let token = encode(&Header::new(Algorithm::HS256), &dados, &EncodingKey::from_secret(&configuracao.segredo_token)).unwrap();
 
