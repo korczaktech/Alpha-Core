@@ -1,8 +1,9 @@
-//! Ponto de entrada inicial.
-//!
-//! O servidor HTTP será implementado na Fase 1 (Gateway).
-//! Esta etapa valida somente a estrutura compilável do pacote.
+use alpha_core::servidor::executar;
 
-fn main() {
-    // A Fase 0 não inicia listeners nem expõe endpoints.
+#[tokio::main]
+async fn main() {
+    if let Err(erro) = executar().await {
+        eprintln!("Falha ao iniciar o Alpha Core: {erro}");
+        std::process::exit(1);
+    }
 }
