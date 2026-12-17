@@ -14,6 +14,7 @@ use crate::eventos::{EventoRecebido, LimiteConsulta, NovaInscricao, NovoEvento, 
 use crate::gateway::{EstadoAplicacao, validar_requisicao};
 use crate::modelos::{IdentidadeAutenticada, RespostaErro, RespostaGateway, RespostaSaude};
 use crate::sincronizacao::{ConsultaDeltas, NovaInscricaoSincronizacao, NovoDelta, ResultadoConsultaDeltas, ResultadoPublicacaoDelta, ServicoSincronizacao};
+use crate::telemetria::{RegistroAuditoriaAgregada, ResumoTelemetria, SaudePrivada, ServicoTelemetria};
 use crate::{NOME_SERVICO, VERSAO_SERVICO};
 
 pub async fn executar() -> Result<(), String> {
@@ -28,7 +29,16 @@ pub async fn executar() -> Result<(), String> {
         .map_err(|erro| format!("Falha ao conectar ao MongoDB: {erro}"))?;
     let eventos = ServicoEventos::conectar(&cliente, &configuracao).await?;
     let sincronizacao = ServicoSincronizacao::conectar(&cliente, &configuracao.mongodb_banco).await?;
-    let aplicacao = construir_aplicacao_com_servicos(configuracao, Some(eventos), Some(sincronizacao));
+    let telemetria = ServicoTelemetria::conectar(
+        &cliente,
+        &configuracao.mongodb_banco,
+        configuracao.intervalo_telemetria_segundos,
+        configuracao.retencao_telemetria_dias,
+    )
+    .await?;
+    let coletor = telemetria.clone();
+    tokio::spawn(async move { coletor.executar().await });
+    let aplicacao = construir_aplicacao_com_servicos(configuracao, Some(eventos), Some(sincronizacao), Some(telemetria));
 
     let ouvinte = tokio::net::TcpListener::bind(endereco)
         .await
@@ -44,13 +54,14 @@ pub async fn executar() -> Result<(), String> {
 
 #[cfg(test)]
 fn construir_aplicacao(configuracao: Configuracao) -> Router {
-    construir_aplicacao_com_servicos(configuracao, None, None)
+    construir_aplicacao_com_servicos(configuracao, None, None, None)
 }
 
 fn construir_aplicacao_com_servicos(
     configuracao: Configuracao,
     eventos: Option<std::sync::Arc<ServicoEventos>>,
     sincronizacao: Option<std::sync::Arc<ServicoSincronizacao>>,
+    telemetria: Option<std::sync::Arc<ServicoTelemetria>>,
 ) -> Router {
     let tamanho_maximo = configuracao.tamanho_maximo_corpo;
     let origens = configuracao.origens_permitidas.clone();
@@ -60,6 +71,9 @@ fn construir_aplicacao_com_servicos(
     };
     if let Some(sincronizacao) = sincronizacao {
         estado = estado.com_sincronizacao(sincronizacao);
+    }
+    if let Some(telemetria) = telemetria {
+        estado = estado.com_telemetria(telemetria);
     }
 
     let rotas_protegidas = Router::new()
@@ -72,6 +86,10 @@ fn construir_aplicacao_com_servicos(
         .route("/api/v1/sincronizacao/inscricoes", post(inscrever_sincronizacao))
         .route("/api/v1/sincronizacao/deltas", post(publicar_delta))
         .route("/api/v1/sincronizacao/consultar", post(consultar_deltas))
+        .route("/api/v1/telemetria/heartbeat", post(registrar_heartbeat))
+        .route("/api/v1/privado/telemetria/resumo", post(consultar_telemetria))
+        .route("/api/v1/privado/telemetria/saude", post(consultar_saude_privada))
+        .route("/api/v1/privado/telemetria/auditoria", post(consultar_auditoria))
         .route_layer(middleware::from_fn_with_state(estado.clone(), validar_requisicao))
         .with_state(estado);
 
@@ -187,6 +205,92 @@ async fn consultar_deltas(
         .await
         .map(Json)
         .map_err(erro_sincronizacao)
+}
+
+#[derive(Debug, Deserialize)]
+struct ConsultaTelemetria {
+    limite: Option<i64>,
+}
+
+async fn registrar_heartbeat(
+    State(estado): State<EstadoAplicacao>,
+    Extension(identidade): Extension<IdentidadeAutenticada>,
+    Json(_pedido): Json<ConsultaTelemetria>,
+) -> Result<Json<ResultadoOperacao>, (StatusCode, Json<RespostaErro>)> {
+    if !identidade.permissoes.iter().any(|permissao| permissao == "telemetria:enviar" || permissao == "admin:*") {
+        return Err(resposta_evento(StatusCode::FORBIDDEN, "permissao_insuficiente", "O token nao pode enviar heartbeat"));
+    }
+    let servico = obter_telemetria(&estado)?;
+    servico.registrar_heartbeat(&identidade.aplicativo, "versao-autenticada").await.map_err(erro_telemetria)?;
+    Ok(Json(ResultadoOperacao { concluido: true }))
+}
+
+async fn consultar_telemetria(
+    State(estado): State<EstadoAplicacao>,
+    Extension(identidade): Extension<IdentidadeAutenticada>,
+    Json(consulta): Json<ConsultaTelemetria>,
+) -> Result<Json<Vec<ResumoTelemetria>>, (StatusCode, Json<RespostaErro>)> {
+    validar_acesso_fundador(&estado, &identidade)?;
+    let servico = obter_telemetria(&estado)?;
+    servico.consultar_resumos(consulta.limite.unwrap_or(60)).await.map(Json).map_err(erro_telemetria)
+}
+
+async fn consultar_saude_privada(
+    State(estado): State<EstadoAplicacao>,
+    Extension(identidade): Extension<IdentidadeAutenticada>,
+    Json(_consulta): Json<ConsultaTelemetria>,
+) -> Result<Json<SaudePrivada>, (StatusCode, Json<RespostaErro>)> {
+    validar_acesso_fundador(&estado, &identidade)?;
+    let servico = obter_telemetria(&estado)?;
+    Ok(Json(servico.consultar_saude(VERSAO_SERVICO).await))
+}
+
+async fn consultar_auditoria(
+    State(estado): State<EstadoAplicacao>,
+    Extension(identidade): Extension<IdentidadeAutenticada>,
+    Json(consulta): Json<ConsultaTelemetria>,
+) -> Result<Json<Vec<RegistroAuditoriaAgregada>>, (StatusCode, Json<RespostaErro>)> {
+    validar_acesso_fundador(&estado, &identidade)?;
+    let servico = obter_telemetria(&estado)?;
+    servico.consultar_auditoria(consulta.limite.unwrap_or(60)).await.map(Json).map_err(erro_telemetria)
+}
+
+fn validar_acesso_fundador(
+    estado: &EstadoAplicacao,
+    identidade: &IdentidadeAutenticada,
+) -> Result<(), (StatusCode, Json<RespostaErro>)> {
+    let aplicativo_autorizado = identidade.aplicativo == estado.configuracao.aplicativo_administrativo;
+    let sujeito_autorizado = estado.configuracao.sujeitos_fundadores.contains(&identidade.sujeito);
+    let permissao_autorizada = identidade.permissoes.iter().any(|permissao| {
+        permissao == "telemetria:ler" || permissao == "governanca:ler" || permissao == "admin:*"
+    });
+    if aplicativo_autorizado && sujeito_autorizado && permissao_autorizada {
+        Ok(())
+    } else {
+        Err(resposta_evento(
+            StatusCode::FORBIDDEN,
+            "acesso_privado_negado",
+            "A telemetria e restrita ao aplicativo administrativo e a identidades fundadoras autorizadas",
+        ))
+    }
+}
+
+fn obter_telemetria(estado: &EstadoAplicacao) -> Result<&ServicoTelemetria, (StatusCode, Json<RespostaErro>)> {
+    estado.telemetria.as_deref().ok_or_else(|| {
+        resposta_evento(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "telemetria_indisponivel",
+            "O servico de telemetria nao esta disponivel",
+        )
+    })
+}
+
+fn erro_telemetria(_erro: String) -> (StatusCode, Json<RespostaErro>) {
+    resposta_evento(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "falha_na_telemetria",
+        "Nao foi possivel concluir a operacao de telemetria",
+    )
 }
 
 async fn confirmar_evento(
@@ -322,7 +426,7 @@ mod testes {
     use base64::engine::general_purpose::STANDARD;
     use ed25519_dalek::{Signer, SigningKey};
     use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
     use std::time::{SystemTime, UNIX_EPOCH};
     use tower::ServiceExt;
 
@@ -357,6 +461,10 @@ mod testes {
             janela_limite_segundos: 60,
             tamanho_maximo_corpo: 65_536,
             tolerancia_assinatura_segundos: 300,
+            aplicativo_administrativo: "alpha-admin".to_owned(),
+            sujeitos_fundadores: HashSet::from(["fundador-teste".to_owned()]),
+            intervalo_telemetria_segundos: 60,
+            retencao_telemetria_dias: 90,
         };
 
         (configuracao, chave)
@@ -378,6 +486,7 @@ mod testes {
             expira_em: agora + 300,
             emissor: "korczaktech".to_owned(),
             audiencia: "alpha-core".to_owned(),
+            plano: Some("fundador".to_owned()),
         };
         let token = encode(&Header::new(Algorithm::HS256), &dados, &EncodingKey::from_secret(segredo)).unwrap();
         let conteudo = montar_conteudo_assinado(
@@ -465,6 +574,35 @@ mod testes {
 
         let segunda_resposta = aplicacao.oneshot(segunda).await.unwrap();
         assert_eq!(segunda_resposta.status(), StatusCode::CONFLICT);
+    }
+
+    #[test]
+    fn restringe_telemetria_ao_aplicativo_e_sujeito_fundadores() {
+        let (configuracao, _) = configuracao_teste();
+        let estado = EstadoAplicacao::novo(configuracao);
+        let identidade = IdentidadeAutenticada {
+            sujeito: "fundador-teste".to_owned(),
+            aplicativo: "alpha-admin".to_owned(),
+            permissoes: vec!["telemetria:ler".to_owned()],
+            plano: Some("fundador".to_owned()),
+        };
+        assert!(validar_acesso_fundador(&estado, &identidade).is_ok());
+
+        let usuario_comum = IdentidadeAutenticada {
+            sujeito: "conta-comum".to_owned(),
+            aplicativo: "alpha-admin".to_owned(),
+            permissoes: vec!["telemetria:ler".to_owned()],
+            plano: None,
+        };
+        assert!(validar_acesso_fundador(&estado, &usuario_comum).is_err());
+
+        let app_comum = IdentidadeAutenticada {
+            sujeito: "fundador-teste".to_owned(),
+            aplicativo: "acta".to_owned(),
+            permissoes: vec!["telemetria:ler".to_owned()],
+            plano: None,
+        };
+        assert!(validar_acesso_fundador(&estado, &app_comum).is_err());
     }
 
     #[test]
