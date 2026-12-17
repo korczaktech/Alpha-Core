@@ -94,7 +94,12 @@ impl ServicoIdentidades {
 
         let indice_nonces = IndexModel::builder()
             .keys(doc! { "expira_em_data": 1 })
-            .options(IndexOptions::builder().name("identidade_nonce_ttl".to_owned()).expire_after(std::time::Duration::ZERO).build())
+            .options(
+                IndexOptions::builder()
+                    .name("identidade_nonce_ttl".to_owned())
+                    .expire_after(std::time::Duration::ZERO)
+                    .build(),
+            )
             .build();
         nonces
             .create_index(indice_nonces)
@@ -103,7 +108,12 @@ impl ServicoIdentidades {
 
         let indice_revogacoes = IndexModel::builder()
             .keys(doc! { "expira_em_data": 1 })
-            .options(IndexOptions::builder().name("identidade_token_ttl".to_owned()).expire_after(std::time::Duration::ZERO).build())
+            .options(
+                IndexOptions::builder()
+                    .name("identidade_token_ttl".to_owned())
+                    .expire_after(std::time::Duration::ZERO)
+                    .build(),
+            )
             .build();
         revogacoes
             .create_index(indice_revogacoes)
@@ -126,7 +136,9 @@ impl ServicoIdentidades {
                     .map_err(|erro| format!("Falha ao consultar chave inicial: {erro}"))?;
                 if let Some(existente) = existente {
                     if existente.chave_publica != publica {
-                        return Err(format!("A chave {identificador} de {aplicativo} diverge do registro persistido; execute uma rotacao explicita"));
+                        return Err(format!(
+                            "A chave {identificador} de {aplicativo} diverge do registro persistido; execute uma rotacao explicita"
+                        ));
                     }
                     continue;
                 }
@@ -150,13 +162,7 @@ impl ServicoIdentidades {
         Ok(())
     }
 
-    pub async fn validar_assinatura(
-        &self,
-        aplicativo: &str,
-        identificador: &str,
-        assinatura_texto: &str,
-        conteudo: &[u8],
-    ) -> Result<(), String> {
+    pub async fn validar_assinatura(&self, aplicativo: &str, identificador: &str, assinatura_texto: &str, conteudo: &[u8]) -> Result<(), String> {
         let documento = self
             .chaves
             .find_one(doc! { "aplicativo": aplicativo, "identificador": identificador, "estado": "ativa" })
@@ -179,8 +185,12 @@ impl ServicoIdentidades {
         if !configuracao.versoes_aplicativos.contains_key(&nova.aplicativo) {
             return Err("entrada:O aplicativo nao esta cadastrado".to_owned());
         }
-        let bytes = STANDARD.decode(&nova.chave_publica).map_err(|_| "entrada:A chave publica precisa estar em Base64".to_owned())?;
-        let bytes: [u8; 32] = bytes.try_into().map_err(|_| "entrada:A chave publica Ed25519 precisa ter 32 bytes".to_owned())?;
+        let bytes = STANDARD
+            .decode(&nova.chave_publica)
+            .map_err(|_| "entrada:A chave publica precisa estar em Base64".to_owned())?;
+        let bytes: [u8; 32] = bytes
+            .try_into()
+            .map_err(|_| "entrada:A chave publica Ed25519 precisa ter 32 bytes".to_owned())?;
         VerifyingKey::from_bytes(&bytes).map_err(|_| "entrada:A chave publica Ed25519 e invalida".to_owned())?;
         let documento = DocumentoChave {
             id: format!("{}:{}", nova.aplicativo, nova.identificador),
@@ -242,13 +252,7 @@ impl ServicoIdentidades {
         Ok(chaves)
     }
 
-    pub async fn registrar_nonce(
-        &self,
-        aplicativo: &str,
-        identificador_chave: &str,
-        nonce: &str,
-        validade: std::time::Duration,
-    ) -> Result<bool, String> {
+    pub async fn registrar_nonce(&self, aplicativo: &str, identificador_chave: &str, nonce: &str, validade: std::time::Duration) -> Result<bool, String> {
         let agora = DateTime::now().timestamp_millis() / 1000;
         let expira_em = agora.saturating_add(validade.as_secs().min(i64::MAX as u64) as i64);
         let id = hex::encode(Sha256::digest(format!("{aplicativo}:{identificador_chave}:{nonce}").as_bytes()));
@@ -296,7 +300,9 @@ impl ServicoIdentidades {
 pub fn validar_identificador(valor: &str, campo: &str) -> Result<(), String> {
     if valor.is_empty()
         || valor.len() > 128
-        || !valor.bytes().all(|caractere| caractere.is_ascii_alphanumeric() || matches!(caractere, b'.' | b'_' | b'-'))
+        || !valor
+            .bytes()
+            .all(|caractere| caractere.is_ascii_alphanumeric() || matches!(caractere, b'.' | b'_' | b'-'))
     {
         Err(format!("entrada:O campo {campo} possui formato invalido"))
     } else {
@@ -370,29 +376,53 @@ mod testes {
         let assinatura_antiga = STANDARD.encode(chave_antiga.sign(conteudo).to_bytes());
         assert!(servico.validar_assinatura("acta", "instalacao-01", &assinatura_antiga, conteudo).await.is_ok());
 
-        servico.registrar_chave(&configuracao, NovaChavePublica {
-            aplicativo: "acta".to_owned(),
-            identificador: "instalacao-02".to_owned(),
-            chave_publica: STANDARD.encode(chave_nova.verifying_key().to_bytes()),
-        }).await.unwrap();
+        servico
+            .registrar_chave(
+                &configuracao,
+                NovaChavePublica {
+                    aplicativo: "acta".to_owned(),
+                    identificador: "instalacao-02".to_owned(),
+                    chave_publica: STANDARD.encode(chave_nova.verifying_key().to_bytes()),
+                },
+            )
+            .await
+            .unwrap();
         let assinatura_nova = STANDARD.encode(chave_nova.sign(conteudo).to_bytes());
         assert!(servico.validar_assinatura("acta", "instalacao-02", &assinatura_nova, conteudo).await.is_ok());
 
-        assert!(servico.revogar_chave(RevogacaoChave {
-            aplicativo: "acta".to_owned(),
-            identificador: "instalacao-01".to_owned(),
-            motivo: "rotacao concluida".to_owned(),
-        }).await.unwrap());
+        assert!(
+            servico
+                .revogar_chave(RevogacaoChave {
+                    aplicativo: "acta".to_owned(),
+                    identificador: "instalacao-01".to_owned(),
+                    motivo: "rotacao concluida".to_owned(),
+                })
+                .await
+                .unwrap()
+        );
         assert!(servico.validar_assinatura("acta", "instalacao-01", &assinatura_antiga, conteudo).await.is_err());
         assert!(servico.validar_assinatura("acta", "instalacao-02", &assinatura_nova, conteudo).await.is_ok());
 
-        assert!(servico.registrar_nonce("acta", "instalacao-02", "nonce-integracao-0001", Duration::from_secs(600)).await.unwrap());
-        assert!(!servico.registrar_nonce("acta", "instalacao-02", "nonce-integracao-0001", Duration::from_secs(600)).await.unwrap());
+        assert!(
+            servico
+                .registrar_nonce("acta", "instalacao-02", "nonce-integracao-0001", Duration::from_secs(600))
+                .await
+                .unwrap()
+        );
+        assert!(
+            !servico
+                .registrar_nonce("acta", "instalacao-02", "nonce-integracao-0001", Duration::from_secs(600))
+                .await
+                .unwrap()
+        );
 
         let agora = DateTime::now().timestamp_millis() / 1000;
-        servico.revogar_token(RevogacaoToken {
-            identificador_token: "token-integracao-00000001".to_owned(),
-        }).await.unwrap();
+        servico
+            .revogar_token(RevogacaoToken {
+                identificador_token: "token-integracao-00000001".to_owned(),
+            })
+            .await
+            .unwrap();
         assert!(servico.token_revogado("token-integracao-00000001").await.unwrap());
 
         let chaves = servico.consultar_chaves("acta").await.unwrap();

@@ -29,7 +29,9 @@ pub fn validar_token(token: &str, configuracao: &Configuracao) -> Result<DadosTo
     if let Some(identificador) = &dados.claims.identificador_token
         && (identificador.len() < 16
             || identificador.len() > 128
-            || !identificador.bytes().all(|caractere| caractere.is_ascii_alphanumeric() || matches!(caractere, b'.' | b'_' | b'-')))
+            || !identificador
+                .bytes()
+                .all(|caractere| caractere.is_ascii_alphanumeric() || matches!(caractere, b'.' | b'_' | b'-')))
     {
         return Err("Identificador unico do token invalido".to_owned());
     }
@@ -97,14 +99,7 @@ pub fn montar_conteudo_assinado(partes: PartesAssinatura<'_>, corpo: &[u8]) -> V
     .into_bytes()
 }
 
-pub fn montar_conteudo_resposta_assinada(
-    metodo: &str,
-    caminho: &str,
-    identificador_chave: &str,
-    status: u16,
-    nonce: &str,
-    corpo: &[u8],
-) -> Vec<u8> {
+pub fn montar_conteudo_resposta_assinada(metodo: &str, caminho: &str, identificador_chave: &str, status: u16, nonce: &str, corpo: &[u8]) -> Vec<u8> {
     let resumo_corpo = Sha256::digest(corpo);
     format!(
         "ALPHA-CORE-RESPONSE-V1\nEd25519\n{}\n{}\n{}\n{}\n{}\n{}",
@@ -118,14 +113,7 @@ pub fn montar_conteudo_resposta_assinada(
     .into_bytes()
 }
 
-pub fn assinar_resposta(
-    configuracao: &Configuracao,
-    metodo: &str,
-    caminho: &str,
-    status: u16,
-    nonce: &str,
-    corpo: &[u8],
-) -> Option<String> {
+pub fn assinar_resposta(configuracao: &Configuracao, metodo: &str, caminho: &str, status: u16, nonce: &str, corpo: &[u8]) -> Option<String> {
     let bytes = configuracao.chave_privada_servidor.as_ref()?;
     let chave = SigningKey::from_bytes(bytes);
     let conteudo = montar_conteudo_resposta_assinada(metodo, caminho, &configuracao.identificador_chave_servidor, status, nonce, corpo);

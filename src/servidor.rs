@@ -16,10 +16,10 @@ use crate::eventos::{EventoRecebido, LimiteConsulta, NovaInscricao, NovoEvento, 
 use crate::gateway::{EstadoAplicacao, validar_requisicao};
 use crate::identidades::{NovaChavePublica, RevogacaoChave, RevogacaoToken, ServicoIdentidades};
 use crate::modelos::{IdentidadeAutenticada, RespostaErro, RespostaGateway, RespostaSaude};
-use mongodb::options::ClientOptions;
 use crate::sincronizacao::{ConsultaDeltas, NovaInscricaoSincronizacao, NovoDelta, ResultadoConsultaDeltas, ResultadoPublicacaoDelta, ServicoSincronizacao};
 use crate::telemetria::{RegistroAuditoriaAgregada, ResumoTelemetria, SaudePrivada, ServicoTelemetria};
 use crate::{NOME_SERVICO, VERSAO_SERVICO};
+use mongodb::options::ClientOptions;
 
 pub async fn executar() -> Result<(), String> {
     let configuracao = Configuracao::carregar()?;
@@ -36,8 +36,7 @@ pub async fn executar() -> Result<(), String> {
     opcoes_mongodb.connect_timeout = Some(Duration::from_secs(10));
     opcoes_mongodb.server_selection_timeout = Some(Duration::from_secs(10));
     opcoes_mongodb.max_idle_time = Some(Duration::from_secs(60));
-    let cliente = mongodb::Client::with_options(opcoes_mongodb)
-        .map_err(|erro| format!("Falha ao configurar cliente MongoDB: {erro}"))?;
+    let cliente = mongodb::Client::with_options(opcoes_mongodb).map_err(|erro| format!("Falha ao configurar cliente MongoDB: {erro}"))?;
     let eventos = ServicoEventos::conectar(&cliente, &configuracao.mongodb_banco).await?;
     let sincronizacao = ServicoSincronizacao::conectar(&cliente, &configuracao.mongodb_banco).await?;
     let identidades = ServicoIdentidades::conectar(&cliente, &configuracao).await?;
@@ -153,9 +152,7 @@ struct RespostaChavePublicaServidor {
     chave_publica: String,
 }
 
-async fn consultar_perfil_criptografico(
-    State(estado): State<EstadoAplicacao>,
-) -> Json<crate::criptografia::PerfilCriptografico> {
+async fn consultar_perfil_criptografico(State(estado): State<EstadoAplicacao>) -> Json<crate::criptografia::PerfilCriptografico> {
     Json(crate::criptografia::consultar_perfil(estado.configuracao.chave_privada_servidor.is_some()))
 }
 
@@ -212,7 +209,11 @@ async fn publicar_evento(
 ) -> Result<Json<ResultadoPublicacao>, (StatusCode, Json<RespostaErro>)> {
     validar_permissao(&identidade)?;
     let servico = obter_eventos(&estado)?;
-    servico.publicar(&identidade.aplicativo, &identidade.sujeito, pedido).await.map(Json).map_err(erro_evento)
+    servico
+        .publicar(&identidade.aplicativo, &identidade.sujeito, pedido)
+        .await
+        .map(Json)
+        .map_err(erro_evento)
 }
 
 async fn receber_eventos(
@@ -322,7 +323,11 @@ async fn revogar_chave_identidade(
     let servico = obter_identidades(&estado)?;
     let concluido = servico.revogar_chave(pedido).await.map_err(erro_identidade)?;
     if !concluido {
-        return Err(resposta_evento(StatusCode::NOT_FOUND, "chave_nao_encontrada", "A chave nao existe ou ja foi revogada"));
+        return Err(resposta_evento(
+            StatusCode::NOT_FOUND,
+            "chave_nao_encontrada",
+            "A chave nao existe ou ja foi revogada",
+        ));
     }
     Ok(Json(ResultadoOperacao { concluido }))
 }
@@ -355,7 +360,11 @@ async fn revogar_token_identidade(
 
 fn obter_identidades(estado: &EstadoAplicacao) -> Result<&ServicoIdentidades, (StatusCode, Json<RespostaErro>)> {
     estado.identidades.as_deref().ok_or_else(|| {
-        resposta_evento(StatusCode::SERVICE_UNAVAILABLE, "cofre_indisponivel", "O Cofre de Identidade nao esta disponivel")
+        resposta_evento(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "cofre_indisponivel",
+            "O Cofre de Identidade nao esta disponivel",
+        )
     })
 }
 
@@ -363,7 +372,11 @@ fn erro_identidade(erro: String) -> (StatusCode, Json<RespostaErro>) {
     if let Some(mensagem) = erro.strip_prefix("entrada:") {
         return resposta_evento(StatusCode::BAD_REQUEST, "dados_identidade_invalidos", mensagem);
     }
-    resposta_evento(StatusCode::SERVICE_UNAVAILABLE, "falha_no_cofre", "Nao foi possivel concluir a operacao de identidade")
+    resposta_evento(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "falha_no_cofre",
+        "Nao foi possivel concluir a operacao de identidade",
+    )
 }
 
 async fn consultar_telemetria(
@@ -427,7 +440,10 @@ fn validar_acesso_fundador_com_permissoes(
 ) -> Result<(), (StatusCode, Json<RespostaErro>)> {
     let aplicativo_autorizado = identidade.aplicativo == estado.configuracao.aplicativo_administrativo;
     let sujeito_autorizado = estado.configuracao.sujeitos_fundadores.contains(&identidade.sujeito);
-    let permissao_autorizada = identidade.permissoes.iter().any(|item| item == "admin:*" || permissoes.contains(&item.as_str()));
+    let permissao_autorizada = identidade
+        .permissoes
+        .iter()
+        .any(|item| item == "admin:*" || permissoes.contains(&item.as_str()));
     if aplicativo_autorizado && sujeito_autorizado && permissao_autorizada {
         Ok(())
     } else {

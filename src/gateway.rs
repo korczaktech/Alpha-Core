@@ -17,7 +17,9 @@ use crate::eventos::ServicoEventos;
 use crate::identidades::ServicoIdentidades;
 use crate::limites::{Limitador, ProtetorRepeticao};
 use crate::modelos::{IdentidadeAutenticada, RespostaErro};
-use crate::seguranca::{PartesAssinatura, assinar_resposta, data_dentro_da_validade, montar_conteudo_assinado, validade_nonce, validar_assinatura, validar_token};
+use crate::seguranca::{
+    PartesAssinatura, assinar_resposta, data_dentro_da_validade, montar_conteudo_assinado, validade_nonce, validar_assinatura, validar_token,
+};
 use crate::sincronizacao::ServicoSincronizacao;
 use crate::telemetria::ServicoTelemetria;
 
@@ -68,7 +70,12 @@ impl EstadoAplicacao {
 
 pub async fn validar_requisicao(State(estado): State<EstadoAplicacao>, requisicao: Request<Body>, proxima: Next) -> Response {
     let metodo = requisicao.method().as_str().to_owned();
-    let caminho = requisicao.uri().path_and_query().map(|valor| valor.as_str()).unwrap_or(requisicao.uri().path()).to_owned();
+    let caminho = requisicao
+        .uri()
+        .path_and_query()
+        .map(|valor| valor.as_str())
+        .unwrap_or(requisicao.uri().path())
+        .to_owned();
     let nonce_resposta = ler_cabecalho(requisicao.headers(), "x-nonce").unwrap_or_default();
     let aplicativo_informado = ler_cabecalho(requisicao.headers(), "x-aplicativo").unwrap_or_default();
     let versao_informada = ler_cabecalho(requisicao.headers(), "x-versao-aplicativo").unwrap_or_default();
@@ -97,13 +104,7 @@ pub async fn validar_requisicao(State(estado): State<EstadoAplicacao>, requisica
     resposta
 }
 
-async fn assinar_resposta_http(
-    estado: &EstadoAplicacao,
-    metodo: &str,
-    caminho: &str,
-    nonce: &str,
-    resposta: Response,
-) -> Response {
+async fn assinar_resposta_http(estado: &EstadoAplicacao, metodo: &str, caminho: &str, nonce: &str, resposta: Response) -> Response {
     let (mut partes, corpo) = resposta.into_parts();
     let bytes = match to_bytes(corpo, 8 * 1024 * 1024).await {
         Ok(bytes) => bytes,
@@ -115,21 +116,21 @@ async fn assinar_resposta_http(
             );
         }
     };
-    let Some(assinatura) = assinar_resposta(
-        &estado.configuracao,
-        metodo,
-        caminho,
-        partes.status.as_u16(),
-        nonce,
-        &bytes,
-    ) else {
+    let Some(assinatura) = assinar_resposta(&estado.configuracao, metodo, caminho, partes.status.as_u16(), nonce, &bytes) else {
         return Response::from_parts(partes, Body::from(bytes));
     };
     let Ok(assinatura) = HeaderValue::from_str(&assinatura) else {
-        return resposta_erro(StatusCode::INTERNAL_SERVER_ERROR, "falha_assinatura_servidor", "Nao foi possivel assinar a resposta");
+        return resposta_erro(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "falha_assinatura_servidor",
+            "Nao foi possivel assinar a resposta",
+        );
     };
     partes.headers.insert("x-assinatura-servidor", assinatura);
-    partes.headers.insert("x-chave-servidor-id", HeaderValue::from_str(&estado.configuracao.identificador_chave_servidor).unwrap_or_else(|_| HeaderValue::from_static("alpha-core")));
+    partes.headers.insert(
+        "x-chave-servidor-id",
+        HeaderValue::from_str(&estado.configuracao.identificador_chave_servidor).unwrap_or_else(|_| HeaderValue::from_static("alpha-core")),
+    );
     partes.headers.insert("x-algoritmo-servidor", HeaderValue::from_static("Ed25519"));
     Response::from_parts(partes, Body::from(bytes))
 }
@@ -264,7 +265,13 @@ async fn validar_requisicao_interna(State(estado): State<EstadoAplicacao>, requi
         match identidades.token_revogado(identificador).await {
             Ok(true) => return resposta_erro(StatusCode::UNAUTHORIZED, "token_revogado", "O token foi revogado"),
             Ok(false) => {}
-            Err(_) => return resposta_erro(StatusCode::SERVICE_UNAVAILABLE, "cofre_indisponivel", "Nao foi possivel validar o estado da identidade"),
+            Err(_) => {
+                return resposta_erro(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "cofre_indisponivel",
+                    "Nao foi possivel validar o estado da identidade",
+                );
+            }
         }
     }
 
@@ -276,7 +283,11 @@ async fn validar_requisicao_interna(State(estado): State<EstadoAplicacao>, requi
         );
     }
 
-    if !dados_token.permissoes.iter().any(|permissao| permissao == "gateway:acessar" || permissao == "admin:*") {
+    if !dados_token
+        .permissoes
+        .iter()
+        .any(|permissao| permissao == "gateway:acessar" || permissao == "admin:*")
+    {
         return resposta_erro(
             StatusCode::FORBIDDEN,
             "permissao_insuficiente",
@@ -388,7 +399,9 @@ async fn validar_requisicao_interna(State(estado): State<EstadoAplicacao>, requi
     );
 
     let assinatura_valida = if let Some(identidades) = &estado.identidades {
-        identidades.validar_assinatura(&aplicativo, &identificador_chave, &assinatura, &conteudo_assinado).await
+        identidades
+            .validar_assinatura(&aplicativo, &identificador_chave, &assinatura, &conteudo_assinado)
+            .await
     } else {
         validar_assinatura(&estado.configuracao, &aplicativo, &identificador_chave, &assinatura, &conteudo_assinado)
     };
@@ -404,10 +417,19 @@ async fn validar_requisicao_interna(State(estado): State<EstadoAplicacao>, requi
     let nonce_novo = if let Some(identidades) = &estado.identidades {
         match identidades.registrar_nonce(&aplicativo, &identificador_chave, &nonce, validade).await {
             Ok(novo) => novo,
-            Err(_) => return resposta_erro(StatusCode::SERVICE_UNAVAILABLE, "cofre_indisponivel", "Nao foi possivel validar a unicidade da requisicao"),
+            Err(_) => {
+                return resposta_erro(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "cofre_indisponivel",
+                    "Nao foi possivel validar a unicidade da requisicao",
+                );
+            }
         }
     } else {
-        estado.protetor_repeticao.registrar(format!("{aplicativo}:{identificador_chave}:{nonce}"), validade).await
+        estado
+            .protetor_repeticao
+            .registrar(format!("{aplicativo}:{identificador_chave}:{nonce}"), validade)
+            .await
     };
     if !nonce_novo {
         return resposta_erro(StatusCode::CONFLICT, "requisicao_repetida", "Esta requisicao ja foi recebida anteriormente");

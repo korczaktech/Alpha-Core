@@ -50,14 +50,20 @@ impl Configuracao {
         let identificador_chave_servidor = ler_variavel("IDENTIFICADOR_CHAVE_SERVIDOR", "alpha-core-01")?;
         if identificador_chave_servidor.trim().is_empty()
             || identificador_chave_servidor.len() > 128
-            || !identificador_chave_servidor.bytes().all(|caractere| caractere.is_ascii_alphanumeric() || matches!(caractere, b'.' | b'_' | b'-'))
+            || !identificador_chave_servidor
+                .bytes()
+                .all(|caractere| caractere.is_ascii_alphanumeric() || matches!(caractere, b'.' | b'_' | b'-'))
         {
             return Err("IDENTIFICADOR_CHAVE_SERVIDOR possui formato invalido".to_owned());
         }
         let chave_privada_servidor = match env::var("CHAVE_PRIVADA_SERVIDOR") {
             Ok(valor) if !valor.trim().is_empty() => {
-                let bytes = STANDARD.decode(valor.trim()).map_err(|_| "CHAVE_PRIVADA_SERVIDOR precisa estar em Base64".to_owned())?;
-                let chave: [u8; 32] = bytes.try_into().map_err(|_| "CHAVE_PRIVADA_SERVIDOR precisa conter 32 bytes Ed25519".to_owned())?;
+                let bytes = STANDARD
+                    .decode(valor.trim())
+                    .map_err(|_| "CHAVE_PRIVADA_SERVIDOR precisa estar em Base64".to_owned())?;
+                let chave: [u8; 32] = bytes
+                    .try_into()
+                    .map_err(|_| "CHAVE_PRIVADA_SERVIDOR precisa conter 32 bytes Ed25519".to_owned())?;
                 Some(chave)
             }
             Ok(_) | Err(env::VarError::NotPresent) => None,
