@@ -574,18 +574,17 @@ impl ServicoTelemetria {
         aplicativos_configurados: Vec<String>,
     ) -> Result<SaudePrivada, String> {
         let consultado_em = agora();
-        let mongodb = if self
+        let mongodb_ok = self
             .cliente
             .database("admin")
             .run_command(doc! { "ping": 1 })
             .await
-            .is_ok()
-        {
-            "operacional"
-        } else {
-            "indisponivel"
+            .is_ok();
+        let (mut aplicativos, heartbeat_ok) = match self.consultar_aplicativos().await {
+            Ok(aplicativos) => (aplicativos, true),
+            Err(_) if !mongodb_ok => (Vec::new(), false),
+            Err(erro) => return Err(erro),
         };
-        let mut aplicativos = self.consultar_aplicativos().await?;
         for aplicativo in aplicativos_configurados {
             if !aplicativos
                 .iter()
@@ -602,14 +601,14 @@ impl ServicoTelemetria {
         aplicativos.sort_by(|a, b| a.aplicativo.cmp(&b.aplicativo));
         Ok(SaudePrivada {
             servico: "alpha-core".to_owned(),
-            estado: if mongodb == "operacional" {
+            estado: if mongodb_ok && heartbeat_ok {
                 "operacional"
             } else {
                 "degradado"
             }
             .to_owned(),
             versao: versao.to_owned(),
-            mongodb: mongodb.to_owned(),
+            mongodb: if mongodb_ok { "operacional" } else { "indisponivel" }.to_owned(),
             iniciado_em: self.iniciado_em,
             consultado_em,
             aplicativos,
