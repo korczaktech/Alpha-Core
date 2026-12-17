@@ -401,3 +401,45 @@ mod testes {
         assert!(validar_tipo("evento/invalido").is_err());
     }
 }
+
+#[cfg(test)]
+mod testes_integracao {
+    use super::*;
+    use uuid::Uuid;
+
+    #[tokio::test]
+    #[ignore = "requer MONGODB_URI_TESTE apontando para um banco descartavel"]
+    async fn isola_entregas_e_idempotencia_por_conta() {
+        let uri = std::env::var("MONGODB_URI_TESTE").expect("Configure MONGODB_URI_TESTE");
+        let cliente = Client::with_uri_str(&uri).await.unwrap();
+        let nome_banco = format!("alpha_core_eventos_{}", Uuid::new_v4().simple());
+        let servico = ServicoEventos::conectar(&cliente, &nome_banco).await.unwrap();
+        servico.inscrever("chrona", vec!["acta.tarefa".to_owned()]).await.unwrap();
+
+        let criar = |chave: &str| NovoEvento {
+            tipo: "acta.tarefa".to_owned(),
+            dados: serde_json::json!({"titulo": "Teste isolado"}),
+            destinatario: Some("chrona".to_owned()),
+            chave_idempotencia: chave.to_owned(),
+            validade_segundos: Some(3600),
+        };
+
+        servico.publicar("acta", "conta-1", criar("mesma-operacao")).await.unwrap();
+        let outra_conta_antes = servico.receber("chrona", "conta-2", 10).await.unwrap();
+        assert!(outra_conta_antes.is_empty());
+
+        let segunda_conta = servico.publicar("acta", "conta-2", criar("mesma-operacao")).await.unwrap();
+        assert!(!segunda_conta.repetido);
+
+        let entrega_conta_1 = servico.receber("chrona", "conta-1", 10).await.unwrap();
+        let entrega_conta_2 = servico.receber("chrona", "conta-2", 10).await.unwrap();
+        assert_eq!(entrega_conta_1.len(), 1);
+        assert_eq!(entrega_conta_2.len(), 1);
+
+        assert!(!servico.confirmar("chrona", "conta-2", &entrega_conta_1[0].id).await.unwrap());
+        assert!(servico.confirmar("chrona", "conta-1", &entrega_conta_1[0].id).await.unwrap());
+        assert!(servico.confirmar("chrona", "conta-2", &entrega_conta_2[0].id).await.unwrap());
+
+        cliente.database(&nome_banco).drop().await.unwrap();
+    }
+}
