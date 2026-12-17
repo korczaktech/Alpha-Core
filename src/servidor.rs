@@ -203,7 +203,7 @@ async fn publicar_evento(
 ) -> Result<Json<ResultadoPublicacao>, (StatusCode, Json<RespostaErro>)> {
     validar_permissao(&identidade)?;
     let servico = obter_eventos(&estado)?;
-    servico.publicar(&identidade.aplicativo, pedido).await.map(Json).map_err(erro_evento)
+    servico.publicar(&identidade.aplicativo, &identidade.sujeito, pedido).await.map(Json).map_err(erro_evento)
 }
 
 async fn receber_eventos(
@@ -214,7 +214,7 @@ async fn receber_eventos(
     validar_permissao(&identidade)?;
     let servico = obter_eventos(&estado)?;
     servico
-        .receber(&identidade.aplicativo, consulta.limite.unwrap_or(10))
+        .receber(&identidade.aplicativo, &identidade.sujeito, consulta.limite.unwrap_or(10))
         .await
         .map(Json)
         .map_err(erro_evento)
@@ -458,7 +458,7 @@ async fn confirmar_evento(
 ) -> Result<Json<ResultadoOperacao>, (StatusCode, Json<RespostaErro>)> {
     validar_permissao(&identidade)?;
     let servico = obter_eventos(&estado)?;
-    let concluido = servico.confirmar(&identidade.aplicativo, &id).await.map_err(erro_evento)?;
+    let concluido = servico.confirmar(&identidade.aplicativo, &identidade.sujeito, &id).await.map_err(erro_evento)?;
     if !concluido {
         return Err(resposta_evento(
             StatusCode::NOT_FOUND,
@@ -476,7 +476,7 @@ async fn registrar_falha_evento(
 ) -> Result<Json<ResultadoOperacao>, (StatusCode, Json<RespostaErro>)> {
     validar_permissao(&identidade)?;
     let servico = obter_eventos(&estado)?;
-    let concluido = servico.falhar(&identidade.aplicativo, &id).await.map_err(erro_evento)?;
+    let concluido = servico.falhar(&identidade.aplicativo, &identidade.sujeito, &id).await.map_err(erro_evento)?;
     if !concluido {
         return Err(resposta_evento(
             StatusCode::NOT_FOUND,
