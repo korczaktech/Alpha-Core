@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use futures_util::TryStreamExt;
-use mongodb::bson::{doc, DateTime};
+use mongodb::bson::{DateTime, doc};
 use mongodb::options::{IndexOptions, ReturnDocument};
 use mongodb::{Client, Collection, IndexModel};
 use serde::{Deserialize, Serialize};
@@ -96,12 +96,7 @@ impl ServicoEventos {
 
         let indice_idempotencia = IndexModel::builder()
             .keys(doc! { "origem": 1, "destino": 1, "idempotencia": 1 })
-            .options(
-                IndexOptions::builder()
-                    .unique(true)
-                    .name("evento_idempotencia".to_owned())
-                    .build(),
-            )
+            .options(IndexOptions::builder().unique(true).name("evento_idempotencia".to_owned()).build())
             .build();
         eventos
             .create_index(indice_idempotencia)
@@ -110,11 +105,7 @@ impl ServicoEventos {
 
         let indice_fila = IndexModel::builder()
             .keys(doc! { "destino": 1, "estado": 1, "disponivel_em": 1, "criado_em": 1 })
-            .options(
-                IndexOptions::builder()
-                    .name("fila_eventos".to_owned())
-                    .build(),
-            )
+            .options(IndexOptions::builder().name("fila_eventos".to_owned()).build())
             .build();
         eventos
             .create_index(indice_fila)
@@ -137,29 +128,17 @@ impl ServicoEventos {
 
         let indice_inscricao = IndexModel::builder()
             .keys(doc! { "aplicativo": 1, "tipo": 1 })
-            .options(
-                IndexOptions::builder()
-                    .unique(true)
-                    .name("inscricao_aplicativo_tipo".to_owned())
-                    .build(),
-            )
+            .options(IndexOptions::builder().unique(true).name("inscricao_aplicativo_tipo".to_owned()).build())
             .build();
         inscricoes
             .create_index(indice_inscricao)
             .await
             .map_err(|erro| format!("Falha ao preparar indice de inscricoes: {erro}"))?;
 
-        Ok(Arc::new(Self {
-            eventos,
-            inscricoes,
-        }))
+        Ok(Arc::new(Self { eventos, inscricoes }))
     }
 
-    pub async fn inscrever(
-        &self,
-        aplicativo: &str,
-        tipos: Vec<String>,
-    ) -> Result<usize, String> {
+    pub async fn inscrever(&self, aplicativo: &str, tipos: Vec<String>) -> Result<usize, String> {
         if tipos.len() > 50 {
             return Err("Informe no maximo 50 tipos de evento".to_owned());
         }
@@ -168,10 +147,7 @@ impl ServicoEventos {
         }
 
         self.inscricoes
-            .update_many(
-                doc! { "aplicativo": aplicativo },
-                doc! { "$set": { "ativo": false } },
-            )
+            .update_many(doc! { "aplicativo": aplicativo }, doc! { "$set": { "ativo": false } })
             .await
             .map_err(|erro| format!("Falha ao atualizar inscricoes: {erro}"))?;
 
@@ -199,15 +175,9 @@ impl ServicoEventos {
         Ok(total)
     }
 
-    pub async fn publicar(
-        &self,
-        origem: &str,
-        novo: NovoEvento,
-    ) -> Result<ResultadoPublicacao, String> {
+    pub async fn publicar(&self, origem: &str, novo: NovoEvento) -> Result<ResultadoPublicacao, String> {
         validar_tipo(&novo.tipo)?;
-        if novo.chave_idempotencia.trim().is_empty()
-            || novo.chave_idempotencia.len() > 128
-        {
+        if novo.chave_idempotencia.trim().is_empty() || novo.chave_idempotencia.len() > 128 {
             return Err("A chave de idempotencia precisa ter entre 1 e 128 caracteres".to_owned());
         }
         if novo.dados.is_null() {
@@ -219,10 +189,7 @@ impl ServicoEventos {
             }
         }
 
-        let validade = novo
-            .validade_segundos
-            .unwrap_or(604_800)
-            .clamp(60, 2_592_000);
+        let validade = novo.validade_segundos.unwrap_or(604_800).clamp(60, 2_592_000);
         let criado_em = agora();
         let expira_em = criado_em.saturating_add(validade as i64);
         let mut cursor = self
@@ -232,18 +199,11 @@ impl ServicoEventos {
             .map_err(|erro| format!("Falha ao consultar inscricoes: {erro}"))?;
 
         let mut destinos = Vec::new();
-        while let Some(inscricao) = cursor
-            .try_next()
-            .await
-            .map_err(|erro| format!("Falha ao ler inscricoes: {erro}"))?
-        {
+        while let Some(inscricao) = cursor.try_next().await.map_err(|erro| format!("Falha ao ler inscricoes: {erro}"))? {
             if inscricao.ativo
                 && inscricao.tipo == novo.tipo
                 && inscricao.aplicativo != origem
-                && novo
-                    .destinatario
-                    .as_ref()
-                    .is_none_or(|destino| destino == &inscricao.aplicativo)
+                && novo.destinatario.as_ref().is_none_or(|destino| destino == &inscricao.aplicativo)
             {
                 destinos.push(inscricao.aplicativo);
             }
@@ -290,11 +250,7 @@ impl ServicoEventos {
         })
     }
 
-    pub async fn receber(
-        &self,
-        aplicativo: &str,
-        limite: i64,
-    ) -> Result<Vec<EventoRecebido>, String> {
+    pub async fn receber(&self, aplicativo: &str, limite: i64) -> Result<Vec<EventoRecebido>, String> {
         let quantidade = limite.clamp(1, 50);
         let agora = agora();
 
@@ -390,11 +346,7 @@ impl ServicoEventos {
         };
 
         let agora = agora();
-        let estado = if evento.tentativas >= 8 {
-            "falhou"
-        } else {
-            "pendente"
-        };
+        let estado = if evento.tentativas >= 8 { "falhou" } else { "pendente" };
         let espera = 2_i64.saturating_pow(evento.tentativas.min(10));
         let resultado = self
             .eventos
@@ -418,12 +370,7 @@ impl ServicoEventos {
 }
 
 fn validar_tipo(tipo: &str) -> Result<(), String> {
-    if tipo.is_empty()
-        || tipo.len() > 100
-        || !tipo
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || c == b'.' || c == b'_' || c == b'-')
-    {
+    if tipo.is_empty() || tipo.len() > 100 || !tipo.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'.' || c == b'_' || c == b'-') {
         return Err("O tipo do evento possui formato invalido".to_owned());
     }
     Ok(())
