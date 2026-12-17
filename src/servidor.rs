@@ -53,7 +53,7 @@ fn construir_aplicacao_com_eventos(configuracao: Configuracao, eventos: Option<s
         .route("/api/v1/gateway/verificar", post(verificar_acesso))
         .route("/api/v1/eventos/inscricoes", post(inscrever_eventos))
         .route("/api/v1/eventos", post(publicar_evento))
-        .route("/api/v1/eventos/receber", get(receber_eventos))
+        .route("/api/v1/eventos/receber", post(receber_eventos))
         .route("/api/v1/eventos/:id/confirmar", post(confirmar_evento))
         .route("/api/v1/eventos/:id/falhar", post(registrar_falha_evento))
         .route_layer(middleware::from_fn_with_state(estado.clone(), validar_requisicao))
@@ -123,7 +123,7 @@ async fn publicar_evento(
 async fn receber_eventos(
     State(estado): State<EstadoAplicacao>,
     Extension(identidade): Extension<IdentidadeAutenticada>,
-    Query(consulta): Query<LimiteConsulta>,
+    Json(consulta): Json<LimiteConsulta>,
 ) -> Result<Json<Vec<EventoRecebido>>, (StatusCode, Json<RespostaErro>)> {
     validar_permissao(&identidade)?;
     let servico = obter_eventos(&estado)?;
