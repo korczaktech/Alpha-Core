@@ -558,9 +558,9 @@ mod testes {
     #[test]
     fn agrupa_planos_por_conta_sem_persistir_identificadores() {
         let mut acumulador = Acumulador::novo(1);
-        acumulador.planos.insert(("conta-a".to_owned(), "pro".to_owned()));
-        acumulador.planos.insert(("conta-b".to_owned(), "pro".to_owned()));
-        acumulador.planos.insert(("conta-c".to_owned(), "gratuito".to_owned()));
+        acumulador.planos.insert("conta-a".to_owned(), "pro".to_owned());
+        acumulador.planos.insert("conta-b".to_owned(), "pro".to_owned());
+        acumulador.planos.insert("conta-c".to_owned(), "gratuito".to_owned());
         let mut totais = HashMap::<String, u64>::new();
         for plano in acumulador.planos.values() {
             *totais.entry(plano.clone()).or_default() += 1;
