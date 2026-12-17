@@ -58,7 +58,7 @@ O exemplo de configuracao contem valores ilustrativos e precisa ser substituido 
 | POST | /api/v1/gateway/verificar | Valida identidade, permissao e acesso do aplicativo |
 | POST | /api/v1/eventos/inscricoes | Registra os tipos de evento aceitos pelo aplicativo |
 | POST | /api/v1/eventos | Publica um evento para os aplicativos inscritos |
-| GET | /api/v1/eventos/receber | Retira entregas pendentes do aplicativo autenticado |
+| POST | /api/v1/eventos/receber | Retira entregas pendentes do aplicativo autenticado |
 | POST | /api/v1/eventos/{id}/confirmar | Confirma o recebimento de uma entrega |
 | POST | /api/v1/eventos/{id}/falhar | Agenda nova tentativa de entrega |
 
