@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   quality:
-    name: Format, lint and test
+    name: Format, lint, test and build
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -37,3 +37,6 @@ jobs:
 
       - name: Run tests
         run: cargo test --workspace --all-targets --all-features
+
+      - name: Build release binary
+        run: cargo build --workspace --release
