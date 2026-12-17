@@ -52,7 +52,7 @@ impl Configuracao {
             return Err("Cada aplicativo cadastrado precisa ter pelo menos uma versao permitida".to_owned());
         }
 
-        let chaves_texto = ler_arquivo_obrigatorio("/etc/secrets/CHAVES_PUBLICAS.JSON")?;
+        let chaves_texto = ler_arquivo_opcional("/etc/secrets/CHAVES_PUBLICAS.JSON", "{}")?;
         let chaves_json = if chaves_texto.trim().is_empty() {
             "{}"
         } else {
@@ -79,11 +79,9 @@ impl Configuracao {
                 chaves_validas.insert(identificador, chave);
             }
 
-            if chaves_validas.is_empty() {
-                return Err(format!("O aplicativo {aplicativo} nao possui chaves publicas"));
+            if !chaves_validas.is_empty() {
+                chaves_aplicativos.insert(aplicativo, chaves_validas);
             }
-
-            chaves_aplicativos.insert(aplicativo, chaves_validas);
         }
 
         let origens_texto = ler_variavel("ORIGENS_PERMITIDAS", "[]")?;
@@ -212,4 +210,13 @@ fn ler_arquivo_obrigatorio(caminho: &str) -> Result<String, String> {
         return Err(format!("O arquivo {caminho} nao pode ficar vazio"));
     }
     Ok(valor)
+}
+
+
+fn ler_arquivo_opcional(caminho: &str, padrao: &str) -> Result<String, String> {
+    match std::fs::read_to_string(caminho) {
+        Ok(valor) => Ok(valor),
+        Err(erro) if erro.kind() == std::io::ErrorKind::NotFound => Ok(padrao.to_owned()),
+        Err(erro) => Err(format!("Nao foi possivel ler {caminho}: {erro}")),
+    }
 }
