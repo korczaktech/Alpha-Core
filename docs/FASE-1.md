@@ -34,6 +34,7 @@ O cliente assina os seguintes campos, nesta ordem, separados por quebra de linha
 - Caminho e consulta da URL.
 - Data Unix em segundos.
 - Nonce unico.
+- Resumo SHA-256 do token em hexadecimal.
 - Resumo SHA-256 do corpo em hexadecimal.
 
 A assinatura Ed25519 e enviada em Base64. A chave privada permanece no cliente. O servidor armazena somente chaves publicas identificadas por aplicativo e identificador de chave.
