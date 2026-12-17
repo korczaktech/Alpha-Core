@@ -1,0 +1,295 @@
+use std::collections::HashMap;
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use ed25519_dalek::{Signature, VerifyingKey};
+use futures_util::TryStreamExt;
+use mongodb::bson::{DateTime, doc};
+use mongodb::options::IndexOptions;
+use mongodb::{Client, Collection, IndexModel};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::configuracao::Configuracao;
+
+#[derive(Clone)]
+pub struct ServicoIdentidades {
+    chaves: Collection<DocumentoChave>,
+    revogacoes: Collection<DocumentoRevogacao>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct DocumentoChave {
+    #[serde(rename = "_id")]
+    id: String,
+    aplicativo: String,
+    identificador: String,
+    chave_publica: String,
+    estado: String,
+    criada_em: DateTime,
+    revogada_em: Option<DateTime>,
+    motivo_revogacao: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct DocumentoRevogacao {
+    #[serde(rename = "_id")]
+    jti: String,
+    expira_em: i64,
+    expira_em_data: DateTime,
+    revogada_em: DateTime,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ChavePublicaRegistrada {
+    pub aplicativo: String,
+    pub identificador: String,
+    pub chave_publica: String,
+    pub estado: String,
+    pub criada_em: i64,
+    pub revogada_em: Option<i64>,
+    pub motivo_revogacao: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct NovaChavePublica {
+    pub aplicativo: String,
+    pub identificador: String,
+    pub chave_publica: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct RevogacaoChave {
+    pub aplicativo: String,
+    pub identificador: String,
+    pub motivo: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct RevogacaoToken {
+    pub identificador_token: String,
+    pub expira_em: i64,
+}
+
+impl ServicoIdentidades {
+    pub async fn conectar(cliente: &Client, configuracao: &Configuracao) -> Result<Self, String> {
+        let banco = cliente.database(&configuracao.mongodb_banco);
+        let chaves = banco.collection::<DocumentoChave>("identidades_chaves");
+        let revogacoes = banco.collection::<DocumentoRevogacao>("identidades_tokens_revogados");
+
+        let indice_chaves = IndexModel::builder()
+            .keys(doc! { "aplicativo": 1, "identificador": 1 })
+            .options(IndexOptions::builder().name("identidade_chave_unica".to_owned()).unique(true).build())
+            .build();
+        chaves
+            .create_index(indice_chaves)
+            .await
+            .map_err(|erro| format!("Falha ao preparar indice de chaves de identidade: {erro}"))?;
+
+        let indice_revogacoes = IndexModel::builder()
+            .keys(doc! { "expira_em_data": 1 })
+            .options(IndexOptions::builder().name("identidade_token_ttl".to_owned()).expire_after(std::time::Duration::ZERO).build())
+            .build();
+        revogacoes
+            .create_index(indice_revogacoes)
+            .await
+            .map_err(|erro| format!("Falha ao preparar expiracao de tokens revogados: {erro}"))?;
+
+        let servico = Self { chaves, revogacoes };
+        servico.carregar_chaves_iniciais(configuracao).await?;
+        Ok(servico)
+    }
+
+    async fn carregar_chaves_iniciais(&self, configuracao: &Configuracao) -> Result<(), String> {
+        for (aplicativo, chaves) in &configuracao.chaves_aplicativos {
+            for (identificador, chave) in chaves {
+                let publica = STANDARD.encode(chave.to_bytes());
+                let existente = self
+                    .chaves
+                    .find_one(doc! { "aplicativo": aplicativo, "identificador": identificador })
+                    .await
+                    .map_err(|erro| format!("Falha ao consultar chave inicial: {erro}"))?;
+                if let Some(existente) = existente {
+                    if existente.chave_publica != publica {
+                        return Err(format!("A chave {identificador} de {aplicativo} diverge do registro persistido; execute uma rotacao explicita"));
+                    }
+                    continue;
+                }
+                let documento = DocumentoChave {
+                    id: format!("{aplicativo}:{identificador}"),
+                    aplicativo: aplicativo.clone(),
+                    identificador: identificador.clone(),
+                    chave_publica: publica,
+                    estado: "ativa".to_owned(),
+                    criada_em: DateTime::now(),
+                    revogada_em: None,
+                    motivo_revogacao: None,
+                };
+                match self.chaves.insert_one(documento).await {
+                    Ok(_) => {}
+                    Err(erro) if erro.to_string().contains("E11000") => {}
+                    Err(erro) => return Err(format!("Falha ao registrar chave inicial: {erro}")),
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub async fn validar_assinatura(
+        &self,
+        aplicativo: &str,
+        identificador: &str,
+        assinatura_texto: &str,
+        conteudo: &[u8],
+    ) -> Result<(), String> {
+        let documento = self
+            .chaves
+            .find_one(doc! { "aplicativo": aplicativo, "identificador": identificador, "estado": "ativa" })
+            .await
+            .map_err(|_| "Nao foi possivel consultar o cofre de identidade".to_owned())?
+            .ok_or_else(|| "Chave ausente ou revogada".to_owned())?;
+        let bytes = STANDARD
+            .decode(documento.chave_publica)
+            .map_err(|_| "Chave publica persistida invalida".to_owned())?;
+        let bytes: [u8; 32] = bytes.try_into().map_err(|_| "Chave publica persistida possui tamanho invalido".to_owned())?;
+        let chave = VerifyingKey::from_bytes(&bytes).map_err(|_| "Chave publica persistida invalida".to_owned())?;
+        let bytes_assinatura = STANDARD.decode(assinatura_texto).map_err(|_| "Assinatura em formato invalido".to_owned())?;
+        let assinatura = Signature::from_slice(&bytes_assinatura).map_err(|_| "Assinatura com tamanho invalido".to_owned())?;
+        chave.verify_strict(conteudo, &assinatura).map_err(|_| "Assinatura nao confere".to_owned())
+    }
+
+    pub async fn registrar_chave(&self, configuracao: &Configuracao, nova: NovaChavePublica) -> Result<(), String> {
+        validar_identificador(&nova.aplicativo, "aplicativo")?;
+        validar_identificador(&nova.identificador, "identificador")?;
+        if !configuracao.versoes_aplicativos.contains_key(&nova.aplicativo) {
+            return Err("entrada:O aplicativo nao esta cadastrado".to_owned());
+        }
+        let bytes = STANDARD.decode(&nova.chave_publica).map_err(|_| "entrada:A chave publica precisa estar em Base64".to_owned())?;
+        let bytes: [u8; 32] = bytes.try_into().map_err(|_| "entrada:A chave publica Ed25519 precisa ter 32 bytes".to_owned())?;
+        VerifyingKey::from_bytes(&bytes).map_err(|_| "entrada:A chave publica Ed25519 e invalida".to_owned())?;
+        let documento = DocumentoChave {
+            id: format!("{}:{}", nova.aplicativo, nova.identificador),
+            aplicativo: nova.aplicativo,
+            identificador: nova.identificador,
+            chave_publica: STANDARD.encode(bytes),
+            estado: "ativa".to_owned(),
+            criada_em: DateTime::now(),
+            revogada_em: None,
+            motivo_revogacao: None,
+        };
+        self.chaves.insert_one(documento).await.map_err(|erro| {
+            if erro.to_string().contains("E11000") {
+                "entrada:O identificador de chave ja existe e nao pode ser reutilizado".to_owned()
+            } else {
+                "Falha ao persistir nova chave de identidade".to_owned()
+            }
+        })?;
+        Ok(())
+    }
+
+    pub async fn revogar_chave(&self, revogacao: RevogacaoChave) -> Result<bool, String> {
+        validar_identificador(&revogacao.aplicativo, "aplicativo")?;
+        validar_identificador(&revogacao.identificador, "identificador")?;
+        if revogacao.motivo.trim().is_empty() || revogacao.motivo.len() > 240 {
+            return Err("entrada:O motivo precisa ter entre 1 e 240 caracteres".to_owned());
+        }
+        let resultado = self
+            .chaves
+            .update_one(
+                doc! { "aplicativo": &revogacao.aplicativo, "identificador": &revogacao.identificador, "estado": "ativa" },
+                doc! { "$set": { "estado": "revogada", "revogada_em": DateTime::now(), "motivo_revogacao": revogacao.motivo.trim() } },
+            )
+            .await
+            .map_err(|_| "Falha ao revogar chave de identidade".to_owned())?;
+        Ok(resultado.matched_count == 1)
+    }
+
+    pub async fn consultar_chaves(&self, aplicativo: &str) -> Result<Vec<ChavePublicaRegistrada>, String> {
+        validar_identificador(aplicativo, "aplicativo")?;
+        let mut cursor = self
+            .chaves
+            .find(doc! { "aplicativo": aplicativo })
+            .sort(doc! { "criada_em": -1 })
+            .await
+            .map_err(|_| "Falha ao consultar chaves de identidade".to_owned())?;
+        let mut chaves = Vec::new();
+        while let Some(chave) = cursor.try_next().await.map_err(|_| "Falha ao ler chaves de identidade".to_owned())? {
+            chaves.push(ChavePublicaRegistrada {
+                aplicativo: chave.aplicativo,
+                identificador: chave.identificador,
+                chave_publica: chave.chave_publica,
+                estado: chave.estado,
+                criada_em: chave.criada_em.timestamp_millis() / 1000,
+                revogada_em: chave.revogada_em.map(|data| data.timestamp_millis() / 1000),
+                motivo_revogacao: chave.motivo_revogacao,
+            });
+        }
+        Ok(chaves)
+    }
+
+    pub async fn revogar_token(&self, revogacao: RevogacaoToken) -> Result<(), String> {
+        validar_identificador(&revogacao.identificador_token, "identificador_token")?;
+        let agora = DateTime::now().timestamp_millis() / 1000;
+        if revogacao.expira_em <= agora || revogacao.expira_em > agora.saturating_add(31_536_000) {
+            return Err("entrada:A expiracao precisa estar no futuro e limitada a 365 dias".to_owned());
+        }
+        let documento = DocumentoRevogacao {
+            jti: revogacao.identificador_token,
+            expira_em: revogacao.expira_em,
+            expira_em_data: DateTime::from_millis(revogacao.expira_em.saturating_mul(1000)),
+            revogada_em: DateTime::now(),
+        };
+        match self.revogacoes.insert_one(documento).await {
+            Ok(_) => Ok(()),
+            Err(erro) if erro.to_string().contains("E11000") => Ok(()),
+            Err(_) => Err("Falha ao registrar revogacao de token".to_owned()),
+        }
+    }
+
+    pub async fn token_revogado(&self, identificador: &str) -> Result<bool, String> {
+        let agora = DateTime::now().timestamp_millis() / 1000;
+        self.revogacoes
+            .find_one(doc! { "_id": identificador, "expira_em": { "$gt": agora } })
+            .await
+            .map(|documento| documento.is_some())
+            .map_err(|_| "Nao foi possivel consultar revogacao do token".to_owned())
+    }
+}
+
+pub fn validar_identificador(valor: &str, campo: &str) -> Result<(), String> {
+    if valor.is_empty()
+        || valor.len() > 128
+        || !valor.bytes().all(|caractere| caractere.is_ascii_alphanumeric() || matches!(caractere, b'.' | b'_' | b'-'))
+    {
+        Err(format!("entrada:O campo {campo} possui formato invalido"))
+    } else {
+        Ok(())
+    }
+}
+
+pub fn identificador_chave(publica: &[u8]) -> String {
+    let resumo = Sha256::digest(publica);
+    hex::encode(&resumo[..8])
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn valida_identificadores_de_aplicativo_e_chave() {
+        assert!(validar_identificador("alpha-admin", "aplicativo").is_ok());
+        assert!(validar_identificador("instalacao_01", "identificador").is_ok());
+        assert!(validar_identificador("../admin", "identificador").is_err());
+        assert!(validar_identificador("", "aplicativo").is_err());
+    }
+
+    #[test]
+    fn gera_identificador_estavel_da_chave_publica() {
+        let primeiro = identificador_chave(&[7; 32]);
+        let segundo = identificador_chave(&[7; 32]);
+        assert_eq!(primeiro, segundo);
+        assert_eq!(primeiro.len(), 16);
+        assert_ne!(primeiro, identificador_chave(&[8; 32]));
+    }
+}
