@@ -130,6 +130,16 @@ impl Configuracao {
             return Err("Limites e tempos configurados precisam ser maiores que zero".to_owned());
         }
 
+        if configuracao.tamanho_maximo_corpo > 1_048_576 {
+            return Err("TAMANHO_MAXIMO_CORPO_BYTES nao pode ultrapassar 1 MiB".to_owned());
+        }
+
+        if configuracao.emissor_token.trim().is_empty()
+            || configuracao.audiencia_token.trim().is_empty()
+        {
+            return Err("EMISSOR_TOKEN e AUDIENCIA_TOKEN nao podem ficar vazios".to_owned());
+        }
+
         Ok(configuracao)
     }
 }
