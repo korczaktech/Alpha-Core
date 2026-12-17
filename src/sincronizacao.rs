@@ -222,7 +222,11 @@ impl ServicoSincronizacao {
             .map_err(|erro| format!("Falha ao consultar inscricoes de sincronizacao: {erro}"))?;
 
         let mut destinos = Vec::new();
-        while let Some(inscricao) = cursor.try_next().await.map_err(|erro| format!("Falha ao ler inscricoes de sincronizacao: {erro}"))? {
+        while let Some(inscricao) = cursor
+            .try_next()
+            .await
+            .map_err(|erro| format!("Falha ao ler inscricoes de sincronizacao: {erro}"))?
+        {
             if inscricao.ativo
                 && inscricao.recurso == novo.recurso
                 && inscricao.aplicativo != origem
@@ -297,11 +301,7 @@ impl ServicoSincronizacao {
             .map_err(|erro| format!("Falha ao consultar deltas: {erro}"))?;
 
         let mut documentos = Vec::new();
-        while let Some(delta) = cursor_documentos
-            .try_next()
-            .await
-            .map_err(|erro| format!("Falha ao ler deltas: {erro}"))?
-        {
+        while let Some(delta) = cursor_documentos.try_next().await.map_err(|erro| format!("Falha ao ler deltas: {erro}"))? {
             documentos.push(delta);
         }
 
