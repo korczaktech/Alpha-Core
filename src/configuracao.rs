@@ -106,10 +106,11 @@ impl Configuracao {
         }
         let sujeitos_fundadores: HashSet<String> = sujeitos_lista.into_iter().collect();
         if !sujeitos_fundadores.is_empty()
-            && (!versoes_aplicativos.contains_key(&aplicativo_administrativo)
-                || !chaves_aplicativos.contains_key(&aplicativo_administrativo))
+            && (!versoes_aplicativos.contains_key(&aplicativo_administrativo) || !chaves_aplicativos.contains_key(&aplicativo_administrativo))
         {
-            return Err("O aplicativo administrativo precisa estar cadastrado com versoes e chaves publicas quando SUJEITOS_FUNDADORES estiver configurado".to_owned());
+            return Err(
+                "O aplicativo administrativo precisa estar cadastrado com versoes e chaves publicas quando SUJEITOS_FUNDADORES estiver configurado".to_owned(),
+            );
         }
         let intervalo_telemetria_segundos = ler_numero("INTERVALO_TELEMETRIA_SEGUNDOS", 60)?;
         let retencao_telemetria_dias = ler_numero("RETENCAO_TELEMETRIA_DIAS", 90)?;
