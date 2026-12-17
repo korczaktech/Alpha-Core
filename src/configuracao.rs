@@ -12,6 +12,7 @@ use http::HeaderValue;
 pub struct Configuracao {
     pub endereco: SocketAddr,
     pub nivel_log: String,
+    pub confiar_ip_encaminhado: bool,
     pub segredo_token: Vec<u8>,
     pub emissor_token: String,
     pub audiencia_token: String,
@@ -104,6 +105,9 @@ impl Configuracao {
         let configuracao = Self {
             endereco,
             nivel_log: ler_variavel("LOG_LEVEL", "info")?,
+            confiar_ip_encaminhado: ler_variavel("CONFIAR_IP_ENCAMINHADO", "false")?
+                .parse::<bool>()
+                .map_err(|erro| format!("CONFIAR_IP_ENCAMINHADO invalido: {erro}"))?,
             segredo_token: segredo_token.into_bytes(),
             emissor_token,
             audiencia_token,
