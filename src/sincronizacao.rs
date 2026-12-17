@@ -7,8 +7,6 @@ use mongodb::{Client, Collection, IndexModel};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::configuracao::Configuracao;
-
 const VALIDADE_PADRAO: u64 = 2_592_000;
 const TAMANHO_MAXIMO_DADOS: usize = 24_576;
 const LIMITE_MAXIMO: i64 = 100;
@@ -99,8 +97,8 @@ pub struct ResultadoPublicacaoDelta {
 }
 
 impl ServicoSincronizacao {
-    pub async fn conectar(cliente: &Client, configuracao: &Configuracao) -> Result<Arc<Self>, String> {
-        let banco = cliente.database(&configuracao.mongodb_banco);
+    pub async fn conectar(cliente: &Client, banco_nome: &str) -> Result<Arc<Self>, String> {
+        let banco = cliente.database(banco_nome);
         let deltas = banco.collection::<DocumentoDelta>("deltas");
         let inscricoes = banco.collection::<DocumentoInscricao>("inscricoes_sincronizacao");
 
@@ -114,8 +112,8 @@ impl ServicoSincronizacao {
             .map_err(|erro| format!("Falha ao preparar indice de idempotencia dos deltas: {erro}"))?;
 
         let indice_destinos = IndexModel::builder()
-            .keys(doc! { "destinos": 1, "_id": 1 })
-            .options(IndexOptions::builder().name("delta_destinos_cursor".to_owned()).build())
+            .keys(doc! { "destinos": 1, "sujeito": 1, "_id": 1 })
+            .options(IndexOptions::builder().name("delta_destinos_conta_cursor".to_owned()).build())
             .build();
         deltas
             .create_index(indice_destinos)
@@ -282,7 +280,8 @@ impl ServicoSincronizacao {
     pub async fn consultar(&self, aplicativo: &str, sujeito: &str, consulta: ConsultaDeltas) -> Result<ResultadoConsultaDeltas, String> {
         let cursor = consulta.cursor.as_deref().map(validar_cursor).transpose()?;
         let limite = consulta.limite.unwrap_or(50).clamp(1, LIMITE_MAXIMO);
-        let mut filtro: Document = doc! { "destinos": aplicativo, "sujeito": sujeito };
+        let agora = DateTime::now().timestamp_millis() / 1000;
+        let mut filtro: Document = doc! { "destinos": aplicativo, "sujeito": sujeito, "expira_em": { "$gt": agora } };
         if let Some(cursor) = cursor {
             filtro.insert("_id", doc! { "$gt": cursor });
         }
@@ -416,3 +415,78 @@ mod testes {
         assert!(validar_cursor("cursor-invalido").is_err());
     }
 }
+
+#[cfg(test)]
+mod testes_integracao {
+    use super::*;
+    use uuid::Uuid;
+
+    fn criar_delta(recurso_id: &str, versao: u64, chave: &str) -> NovoDelta {
+        NovoDelta {
+            recurso: "acta.tarefa".to_owned(),
+            recurso_id: recurso_id.to_owned(),
+            operacao: "atualizado".to_owned(),
+            versao,
+            dados: serde_json::json!({"titulo": "Tarefa de teste", "concluida": false}),
+            destinatario: None,
+            chave_idempotencia: chave.to_owned(),
+            validade_segundos: Some(3600),
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "requer MONGODB_URI_TESTE apontando para um banco de testes descartavel"]
+    async fn sincronizacao_isola_contas_e_pagina_deltas() {
+        let uri = std::env::var("MONGODB_URI_TESTE").expect("Configure MONGODB_URI_TESTE");
+        let cliente = Client::with_uri_str(&uri).await.unwrap();
+        let banco_nome = format!("alpha_core_sync_{}", Uuid::new_v4().simple());
+        let servico = ServicoSincronizacao::conectar(&cliente, &banco_nome).await.unwrap();
+
+        assert_eq!(servico.inscrever("chrona", vec!["acta.tarefa".to_owned()]).await.unwrap(), 1);
+
+        let primeiro = servico.publicar("acta", "conta-1", criar_delta("tarefa-1", 1, "operacao-1")).await.unwrap();
+        let repetido = servico.publicar("acta", "conta-1", criar_delta("tarefa-1", 1, "operacao-1")).await.unwrap();
+        assert!(repetido.repetido);
+        assert_eq!(primeiro.id_delta, repetido.id_delta);
+
+        servico.publicar("acta", "conta-1", criar_delta("tarefa-2", 2, "operacao-2")).await.unwrap();
+        servico.publicar("acta", "conta-1", criar_delta("tarefa-3", 3, "operacao-3")).await.unwrap();
+
+        let pagina_um = servico
+            .consultar("chrona", "conta-1", ConsultaDeltas { cursor: None, limite: Some(1) })
+            .await
+            .unwrap();
+        assert_eq!(pagina_um.deltas.len(), 1);
+        assert!(pagina_um.mais_dados);
+        let cursor_um = pagina_um.proximo_cursor.unwrap();
+
+        let pagina_dois = servico
+            .consultar("chrona", "conta-1", ConsultaDeltas { cursor: Some(cursor_um), limite: Some(1) })
+            .await
+            .unwrap();
+        assert_eq!(pagina_dois.deltas.len(), 1);
+        assert!(pagina_dois.mais_dados);
+
+        let pagina_tres = servico
+            .consultar("chrona", "conta-1", ConsultaDeltas { cursor: pagina_dois.proximo_cursor, limite: Some(1) })
+            .await
+            .unwrap();
+        assert_eq!(pagina_tres.deltas.len(), 1);
+        assert!(!pagina_tres.mais_dados);
+
+        let outra_conta = servico
+            .consultar("chrona", "conta-2", ConsultaDeltas { cursor: None, limite: Some(10) })
+            .await
+            .unwrap();
+        assert!(outra_conta.deltas.is_empty());
+
+        let outro_aplicativo = servico
+            .consultar("klash", "conta-1", ConsultaDeltas { cursor: None, limite: Some(10) })
+            .await
+            .unwrap();
+        assert!(outro_aplicativo.deltas.is_empty());
+
+        cliente.database(&banco_nome).drop().await.unwrap();
+    }
+}
+
