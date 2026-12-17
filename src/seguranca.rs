@@ -192,6 +192,7 @@ mod testes {
         let dados = DadosToken {
             sujeito: "conta-teste".to_owned(),
             aplicativo: "acta".to_owned(),
+            identificador_chave: "instalacao-1".to_owned(),
             permissoes: vec!["gateway:acessar".to_owned()],
             expira_em: agora.saturating_sub(120),
             emissor: "korczaktech".to_owned(),
