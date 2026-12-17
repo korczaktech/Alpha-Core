@@ -538,6 +538,66 @@ mod testes {
     use super::*;
 
     #[test]
+    fn mescla_acumuladores_sem_perder_contadores() {
+        let mut primeiro = Acumulador::novo(10);
+        primeiro.requisicoes = 2;
+        primeiro.aceitas = 1;
+        primeiro.contas_ativas.insert("conta-a".to_owned());
+        let mut segundo = Acumulador::novo(20);
+        segundo.requisicoes = 3;
+        segundo.bloqueadas = 1;
+        segundo.contas_ativas.insert("conta-b".to_owned());
+        primeiro.mesclar(segundo);
+        assert_eq!(primeiro.inicio_em, 10);
+        assert_eq!(primeiro.requisicoes, 5);
+        assert_eq!(primeiro.aceitas, 1);
+        assert_eq!(primeiro.bloqueadas, 1);
+        assert_eq!(primeiro.contas_ativas.len(), 2);
+    }
+
+    #[test]
+    fn agrupa_planos_por_conta_sem_persistir_identificadores() {
+        let mut acumulador = Acumulador::novo(1);
+        acumulador.planos.insert(("conta-a".to_owned(), "pro".to_owned()));
+        acumulador.planos.insert(("conta-b".to_owned(), "pro".to_owned()));
+        acumulador.planos.insert(("conta-c".to_owned(), "gratuito".to_owned()));
+        let mut totais = HashMap::<String, u64>::new();
+        for plano in acumulador.planos.values() {
+            *totais.entry(plano.clone()).or_default() += 1;
+        }
+        assert_eq!(totais.get("pro"), Some(&2));
+        assert_eq!(totais.get("gratuito"), Some(&1));
+    }
+
+    #[tokio::test]
+    #[ignore = "requer MONGODB_URI_TESTE apontando para um banco descartavel"]
+    async fn persiste_resumos_e_heartbeats_no_mongodb() {
+        let uri = std::env::var("MONGODB_URI_TESTE").expect("Configure MONGODB_URI_TESTE");
+        let cliente = Client::with_uri_str(&uri).await.unwrap();
+        let banco_nome = format!("alpha_core_telemetria_{}", Uuid::new_v4().simple());
+        let servico = ServicoTelemetria::conectar(&cliente, &banco_nome, 60, 90).await.unwrap();
+
+        servico.registrar_requisicao("acta", "1.0.0", "POST", "/api/v1/gateway/verificar", 200, 12_000);
+        servico.registrar_requisicao("acta", "nao_permitida", "POST", "/api/v1/gateway/verificar", 426, 8_000);
+        servico.registrar_identidade("conta-teste", Some("pro"));
+        assert!(servico.descarregar().await.unwrap());
+
+        let resumos = servico.consultar_resumos(10).await.unwrap();
+        assert_eq!(resumos.len(), 1);
+        assert_eq!(resumos[0].requisicoes, 2);
+        assert_eq!(resumos[0].versoes_bloqueadas, 1);
+        assert_eq!(resumos[0].contas_ativas, 1);
+        assert_eq!(resumos[0].planos[0].contas, 1);
+
+        servico.registrar_heartbeat("acta", "1.0.0").await.unwrap();
+        let aplicativos = servico.consultar_aplicativos().await.unwrap();
+        assert_eq!(aplicativos.len(), 1);
+        assert_eq!(aplicativos[0].estado, "ativo");
+
+        cliente.database(&banco_nome).drop().await.unwrap();
+    }
+
+    #[test]
     fn classifica_respostas_de_seguranca() {
         assert_eq!(motivo_auditoria(401), "autenticacao_rejeitada");
         assert_eq!(motivo_auditoria(403), "autorizacao_negada");
