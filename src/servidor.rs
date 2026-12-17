@@ -218,11 +218,22 @@ async fn registrar_heartbeat(
     Extension(identidade): Extension<IdentidadeAutenticada>,
     Json(_pedido): Json<ConsultaTelemetria>,
 ) -> Result<Json<ResultadoOperacao>, (StatusCode, Json<RespostaErro>)> {
-    if !identidade.permissoes.iter().any(|permissao| permissao == "telemetria:enviar" || permissao == "admin:*") {
-        return Err(resposta_evento(StatusCode::FORBIDDEN, "permissao_insuficiente", "O token nao pode enviar heartbeat"));
+    if !identidade
+        .permissoes
+        .iter()
+        .any(|permissao| permissao == "telemetria:enviar" || permissao == "admin:*")
+    {
+        return Err(resposta_evento(
+            StatusCode::FORBIDDEN,
+            "permissao_insuficiente",
+            "O token nao pode enviar heartbeat",
+        ));
     }
     let servico = obter_telemetria(&estado)?;
-    servico.registrar_heartbeat(&identidade.aplicativo, &identidade.versao).await.map_err(erro_telemetria)?;
+    servico
+        .registrar_heartbeat(&identidade.aplicativo, &identidade.versao)
+        .await
+        .map_err(erro_telemetria)?;
     Ok(Json(ResultadoOperacao { concluido: true }))
 }
 
@@ -233,7 +244,11 @@ async fn consultar_telemetria(
 ) -> Result<Json<Vec<ResumoTelemetria>>, (StatusCode, Json<RespostaErro>)> {
     validar_acesso_fundador(&estado, &identidade)?;
     let servico = obter_telemetria(&estado)?;
-    servico.consultar_resumos(consulta.limite.unwrap_or(60)).await.map(Json).map_err(erro_telemetria)
+    servico
+        .consultar_resumos(consulta.limite.unwrap_or(60))
+        .await
+        .map(Json)
+        .map_err(erro_telemetria)
 }
 
 async fn consultar_saude_privada(
@@ -253,18 +268,20 @@ async fn consultar_auditoria(
 ) -> Result<Json<Vec<RegistroAuditoriaAgregada>>, (StatusCode, Json<RespostaErro>)> {
     validar_acesso_fundador(&estado, &identidade)?;
     let servico = obter_telemetria(&estado)?;
-    servico.consultar_auditoria(consulta.limite.unwrap_or(60)).await.map(Json).map_err(erro_telemetria)
+    servico
+        .consultar_auditoria(consulta.limite.unwrap_or(60))
+        .await
+        .map(Json)
+        .map_err(erro_telemetria)
 }
 
-fn validar_acesso_fundador(
-    estado: &EstadoAplicacao,
-    identidade: &IdentidadeAutenticada,
-) -> Result<(), (StatusCode, Json<RespostaErro>)> {
+fn validar_acesso_fundador(estado: &EstadoAplicacao, identidade: &IdentidadeAutenticada) -> Result<(), (StatusCode, Json<RespostaErro>)> {
     let aplicativo_autorizado = identidade.aplicativo == estado.configuracao.aplicativo_administrativo;
     let sujeito_autorizado = estado.configuracao.sujeitos_fundadores.contains(&identidade.sujeito);
-    let permissao_autorizada = identidade.permissoes.iter().any(|permissao| {
-        permissao == "telemetria:ler" || permissao == "governanca:ler" || permissao == "admin:*"
-    });
+    let permissao_autorizada = identidade
+        .permissoes
+        .iter()
+        .any(|permissao| permissao == "telemetria:ler" || permissao == "governanca:ler" || permissao == "admin:*");
     if aplicativo_autorizado && sujeito_autorizado && permissao_autorizada {
         Ok(())
     } else {
