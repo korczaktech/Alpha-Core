@@ -3,8 +3,8 @@ use std::env;
 use std::net::SocketAddr;
 use std::str::FromStr;
 
-use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use ed25519_dalek::VerifyingKey;
 use http::HeaderValue;
 
@@ -44,14 +44,9 @@ impl Configuracao {
         let emissor_token = ler_variavel("EMISSOR_TOKEN", "korczaktech")?;
         let audiencia_token = ler_variavel("AUDIENCIA_TOKEN", "alpha-core")?;
 
-        let versoes_texto = ler_arquivo_ou_variavel(
-            "/etc/secrets/VERSOES_APLICATIVOS.JSON",
-            "VERSOES_APLICATIVOS",
-            None,
-        )?;
+        let versoes_texto = ler_arquivo_ou_variavel("/etc/secrets/VERSOES_APLICATIVOS.JSON", "VERSOES_APLICATIVOS", None)?;
         let versoes_aplicativos: HashMap<String, Vec<String>> =
-            serde_json::from_str(&versoes_texto)
-                .map_err(|erro| format!("Arquivo VERSOES_APLICATIVOS.JSON invalido: {erro}"))?;
+            serde_json::from_str(&versoes_texto).map_err(|erro| format!("Arquivo VERSOES_APLICATIVOS.JSON invalido: {erro}"))?;
 
         if versoes_aplicativos
             .values()
@@ -60,19 +55,10 @@ impl Configuracao {
             return Err("Cada aplicativo cadastrado precisa ter pelo menos uma versao permitida".to_owned());
         }
 
-        let chaves_texto = ler_arquivo_ou_variavel(
-            "/etc/secrets/CHAVES_PUBLICAS.JSON",
-            "CHAVES_PUBLICAS_APLICATIVOS",
-            Some("{}"),
-        )?;
-        let chaves_json = if chaves_texto.trim().is_empty() {
-            "{}"
-        } else {
-            chaves_texto.as_str()
-        };
+        let chaves_texto = ler_arquivo_ou_variavel("/etc/secrets/CHAVES_PUBLICAS.JSON", "CHAVES_PUBLICAS_APLICATIVOS", Some("{}"))?;
+        let chaves_json = if chaves_texto.trim().is_empty() { "{}" } else { chaves_texto.as_str() };
         let chaves_codificadas: HashMap<String, HashMap<String, String>> =
-            serde_json::from_str(chaves_json)
-                .map_err(|erro| format!("Arquivo CHAVES_PUBLICAS.JSON invalido: {erro}"))?;
+            serde_json::from_str(chaves_json).map_err(|erro| format!("Arquivo CHAVES_PUBLICAS.JSON invalido: {erro}"))?;
 
         let mut chaves_aplicativos = HashMap::new();
 
@@ -83,11 +69,8 @@ impl Configuracao {
                 let bytes = STANDARD
                     .decode(chave_texto)
                     .map_err(|erro| format!("Chave publica invalida em {aplicativo}: {erro}"))?;
-                let bytes: [u8; 32] = bytes
-                    .try_into()
-                    .map_err(|_| format!("A chave publica de {aplicativo} precisa ter 32 bytes"))?;
-                let chave = VerifyingKey::from_bytes(&bytes)
-                    .map_err(|erro| format!("Chave publica invalida em {aplicativo}: {erro}"))?;
+                let bytes: [u8; 32] = bytes.try_into().map_err(|_| format!("A chave publica de {aplicativo} precisa ter 32 bytes"))?;
+                let chave = VerifyingKey::from_bytes(&bytes).map_err(|erro| format!("Chave publica invalida em {aplicativo}: {erro}"))?;
                 chaves_validas.insert(identificador, chave);
             }
 
@@ -97,16 +80,14 @@ impl Configuracao {
         }
 
         let origens_texto = ler_variavel("ORIGENS_PERMITIDAS", "[]")?;
-        let origens: Vec<String> = serde_json::from_str(&origens_texto)
-            .map_err(|erro| format!("ORIGENS_PERMITIDAS invalido: {erro}"))?;
+        let origens: Vec<String> = serde_json::from_str(&origens_texto).map_err(|erro| format!("ORIGENS_PERMITIDAS invalido: {erro}"))?;
         let mut origens_permitidas = Vec::new();
 
         for origem in origens {
             if !origem.starts_with("https://") && !origem.starts_with("http://") {
                 return Err(format!("Origem CORS precisa usar HTTP ou HTTPS: {origem}"));
             }
-            let valor = HeaderValue::from_str(&origem)
-                .map_err(|erro| format!("Origem permitida invalida: {erro}"))?;
+            let valor = HeaderValue::from_str(&origem).map_err(|erro| format!("Origem permitida invalida: {erro}"))?;
             origens_permitidas.push(valor);
         }
 
@@ -144,10 +125,7 @@ impl Configuracao {
             return Err("TAMANHO_MAXIMO_CORPO_BYTES nao pode ultrapassar 1 MiB".to_owned());
         }
 
-        if configuracao.emissor_token.trim().is_empty()
-            || configuracao.audiencia_token.trim().is_empty()
-            || configuracao.mongodb_banco.trim().is_empty()
-        {
+        if configuracao.emissor_token.trim().is_empty() || configuracao.audiencia_token.trim().is_empty() || configuracao.mongodb_banco.trim().is_empty() {
             return Err("EMISSOR_TOKEN e AUDIENCIA_TOKEN nao podem ficar vazios".to_owned());
         }
 
@@ -184,9 +162,7 @@ where
     T::Err: std::fmt::Display,
 {
     match env::var(nome) {
-        Ok(valor) => valor
-            .parse::<T>()
-            .map_err(|erro| format!("Valor invalido para {nome}: {erro}")),
+        Ok(valor) => valor.parse::<T>().map_err(|erro| format!("Valor invalido para {nome}: {erro}")),
         Err(env::VarError::NotPresent) => Ok(padrao),
         Err(erro) => Err(format!("Nao foi possivel ler {nome}: {erro}")),
     }
@@ -217,12 +193,7 @@ mod testes {
     }
 }
 
- 
-fn ler_arquivo_ou_variavel(
-    caminho: &str,
-    nome_variavel: &str,
-    padrao: Option<&str>,
-) -> Result<String, String> {
+fn ler_arquivo_ou_variavel(caminho: &str, nome_variavel: &str, padrao: Option<&str>) -> Result<String, String> {
     match std::fs::read_to_string(caminho) {
         Ok(valor) if !valor.trim().is_empty() => return Ok(valor),
         Ok(_) => {}
