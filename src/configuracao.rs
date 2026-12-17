@@ -95,9 +95,7 @@ impl Configuracao {
             origens_permitidas.push(valor);
         }
 
-        let aplicativo_administrativo = ler_variavel("APLICATIVO_ADMINISTRATIVO", "alpha-admin")?
-            .trim()
-            .to_owned();
+        let aplicativo_administrativo = ler_variavel("APLICATIVO_ADMINISTRATIVO", "alpha-admin")?.trim().to_owned();
         if aplicativo_administrativo.trim().is_empty() {
             return Err("APLICATIVO_ADMINISTRATIVO nao pode ficar vazio".to_owned());
         }
@@ -106,10 +104,7 @@ impl Configuracao {
         if sujeitos_lista.iter().any(|sujeito| sujeito.trim().is_empty()) {
             return Err("SUJEITOS_FUNDADORES nao pode conter identificadores vazios".to_owned());
         }
-        let sujeitos_fundadores: HashSet<String> = sujeitos_lista
-            .into_iter()
-            .map(|sujeito| sujeito.trim().to_owned())
-            .collect();
+        let sujeitos_fundadores: HashSet<String> = sujeitos_lista.into_iter().map(|sujeito| sujeito.trim().to_owned()).collect();
         if !sujeitos_fundadores.is_empty()
             && (!versoes_aplicativos.contains_key(&aplicativo_administrativo) || !chaves_aplicativos.contains_key(&aplicativo_administrativo))
         {
