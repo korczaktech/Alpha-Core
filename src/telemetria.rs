@@ -149,7 +149,7 @@ struct Acumulador {
     latencia_maxima_us: u64,
     latencia_buckets: [u64; 5],
     contas_ativas: HashSet<String>,
-    planos: HashSet<(String, String)>,
+    planos: HashMap<String, String>,
     aplicativos: HashMap<(String, String), ContadorBase>,
     rotas: HashMap<String, ContadorBase>,
     status_http: HashMap<u16, u64>,
@@ -169,7 +169,7 @@ impl Acumulador {
             latencia_maxima_us: 0,
             latencia_buckets: [0; 5],
             contas_ativas: HashSet::new(),
-            planos: HashSet::new(),
+            planos: HashMap::new(),
             aplicativos: HashMap::new(),
             rotas: HashMap::new(),
             status_http: HashMap::new(),
@@ -286,28 +286,33 @@ impl ServicoTelemetria {
         let aplicativo = limitar_texto(aplicativo, 64);
         let versao = limitar_texto(versao, 64);
         let chave = (aplicativo.clone(), versao.clone());
-        let contador = acumulador.aplicativos.entry(chave).or_default();
-        registrar_contador(contador, status, latencia_us);
-
+        if acumulador.aplicativos.len() < 500 || acumulador.aplicativos.contains_key(&chave) {
+            let contador = acumulador.aplicativos.entry(chave).or_default();
+            registrar_contador(contador, status, latencia_us);
+        }
         let rota = normalizar_rota(metodo, caminho);
-        let contador = acumulador.rotas.entry(rota).or_default();
-        registrar_contador(contador, status, latencia_us);
+        if acumulador.rotas.len() < 100 || acumulador.rotas.contains_key(&rota) {
+            let contador = acumulador.rotas.entry(rota).or_default();
+            registrar_contador(contador, status, latencia_us);
+        }
 
         if status >= 400 {
             let motivo = motivo_auditoria(status);
-            *acumulador
-                .auditoria
-                .entry((motivo.to_owned(), aplicativo, versao, status))
-                .or_default() += 1;
+            let chave_auditoria = (motivo.to_owned(), aplicativo, versao, status);
+            if acumulador.auditoria.len() < 500 || acumulador.auditoria.contains_key(&chave_auditoria) {
+                *acumulador.auditoria.entry(chave_auditoria).or_default() += 1;
+            }
         }
     }
 
     pub fn registrar_identidade(&self, sujeito: &str, plano: Option<&str>) {
         let mut acumulador = self.acumulador.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let sujeito = limitar_texto(sujeito, 128);
-        acumulador.contas_ativas.insert(sujeito.clone());
-        let plano = plano.map(|valor| limitar_texto(valor, 48)).filter(|valor| !valor.is_empty()).unwrap_or_else(|| "nao_informado".to_owned());
-        acumulador.planos.insert((sujeito, plano));
+        if acumulador.contas_ativas.len() < 10_000 || acumulador.contas_ativas.contains(&sujeito) {
+            acumulador.contas_ativas.insert(sujeito.clone());
+            let plano = plano.map(|valor| limitar_texto(valor, 48)).filter(|valor| !valor.is_empty()).unwrap_or_else(|| "nao_informado".to_owned());
+            acumulador.planos.insert(sujeito, plano);
+        }
     }
 
     pub async fn executar(self: Arc<Self>) {
@@ -356,7 +361,7 @@ impl ServicoTelemetria {
             .collect();
 
         let mut planos = HashMap::<String, u64>::new();
-        for (_, plano) in &acumulador.planos {
+        for plano in acumulador.planos.values() {
             *planos.entry(plano.clone()).or_default() += 1;
         }
 
@@ -520,49 +525,6 @@ fn normalizar_rota(metodo: &str, caminho: &str) -> String {
 
 fn limitar_texto(valor: &str, maximo: usize) -> String {
     valor.chars().take(maximo).collect()
-}
-
-fn acumulador_de_resumo(resumo: &ResumoTelemetria) -> Acumulador {
-    let mut acumulador = Acumulador::novo(resumo.inicio_em);
-    acumulador.requisicoes = resumo.requisicoes;
-    acumulador.aceitas = resumo.aceitas;
-    acumulador.bloqueadas = resumo.bloqueadas;
-    acumulador.versoes_bloqueadas = resumo.versoes_bloqueadas;
-    acumulador.erros_servidor = resumo.erros_servidor;
-    acumulador.latencia_total_us = (resumo.latencia_media_ms * resumo.requisicoes as f64 * 1000.0) as u128;
-    acumulador.latencia_maxima_us = resumo.latencia_maxima_ms * 1000;
-    for contador in &resumo.latencia_buckets {
-        let indice = match contador.faixa.as_str() {
-            "ate_10ms" => 0,
-            "10_a_50ms" => 1,
-            "50_a_100ms" => 2,
-            "100_a_500ms" => 3,
-            _ => 4,
-        };
-        acumulador.latencia_buckets[indice] = contador.total;
-    }
-    for item in &resumo.aplicativos {
-        let mut contador = ContadorBase::default();
-        contador.requisicoes = item.requisicoes;
-        contador.aceitas = item.aceitas;
-        contador.bloqueadas = item.bloqueadas;
-        acumulador.aplicativos.insert((item.aplicativo.clone(), item.versao.clone()), contador);
-    }
-    for item in &resumo.rotas {
-        let mut contador = ContadorBase::default();
-        contador.requisicoes = item.requisicoes;
-        contador.aceitas = item.aceitas;
-        contador.bloqueadas = item.bloqueadas;
-        contador.latencia_total_us = (item.latencia_media_ms * item.requisicoes as f64 * 1000.0) as u128;
-        acumulador.rotas.insert(item.rota.clone(), contador);
-    }
-    for item in &resumo.status_http {
-        acumulador.status_http.insert(item.status, item.total);
-    }
-    for item in &resumo.auditoria {
-        acumulador.auditoria.insert((item.motivo.clone(), item.aplicativo.clone(), item.versao.clone(), item.status), item.total);
-    }
-    acumulador
 }
 
 fn agora() -> i64 {
