@@ -184,18 +184,12 @@ impl ServicoSincronizacao {
     pub async fn publicar(&self, origem: &str, sujeito: &str, novo: NovoDelta) -> Result<ResultadoPublicacaoDelta, String> {
         validar_nome(&novo.recurso, "recurso")?;
         validar_nome(&novo.recurso_id, "identificador do recurso")?;
-        if !matches!(novo.operacao.as_str(), "criado" | "atualizado" | "removido") {
-            return Err("entrada:A operacao precisa ser criado, atualizado ou removido".to_owned());
-        }
+        validar_operacao(&novo.operacao)?;
         if novo.versao == 0 {
             return Err("entrada:A versao do recurso precisa ser maior que zero".to_owned());
         }
-        if novo.dados.is_null() || serde_json::to_vec(&novo.dados).map_or(true, |bytes| bytes.len() > TAMANHO_MAXIMO_DADOS) {
-            return Err("entrada:Os dados do delta sao invalidos ou ultrapassam 24 KiB".to_owned());
-        }
-        if novo.chave_idempotencia.trim().is_empty() || novo.chave_idempotencia.len() > 128 {
-            return Err("entrada:A chave de idempotencia precisa ter entre 1 e 128 caracteres".to_owned());
-        }
+        validar_dados(&novo.dados)?;
+        validar_idempotencia(&novo.chave_idempotencia)?;
         if let Some(destino) = &novo.destinatario
             && (destino.trim().is_empty() || destino == origem)
         {
@@ -331,6 +325,35 @@ impl ServicoSincronizacao {
     }
 }
 
+fn validar_operacao(operacao: &str) -> Result<(), String> {
+    if matches!(operacao, "criado" | "atualizado" | "removido") {
+        Ok(())
+    } else {
+        Err("entrada:A operacao precisa ser criado, atualizado ou removido".to_owned())
+    }
+}
+
+fn validar_dados(dados: &Value) -> Result<(), String> {
+    if dados.is_null() {
+        return Err("entrada:Os dados do delta nao podem ser nulos".to_owned());
+    }
+    let tamanho = serde_json::to_vec(dados)
+        .map_err(|_| "entrada:Os dados do delta nao puderam ser serializados".to_owned())?
+        .len();
+    if tamanho > TAMANHO_MAXIMO_DADOS {
+        return Err("entrada:Os dados do delta ultrapassam 24 KiB".to_owned());
+    }
+    Ok(())
+}
+
+fn validar_idempotencia(chave: &str) -> Result<(), String> {
+    if chave.trim().is_empty() || chave.len() > 128 {
+        Err("entrada:A chave de idempotencia precisa ter entre 1 e 128 caracteres".to_owned())
+    } else {
+        Ok(())
+    }
+}
+
 fn validar_nome(valor: &str, campo: &str) -> Result<(), String> {
     if valor.is_empty()
         || valor.len() > 128
@@ -365,6 +388,28 @@ mod testes {
     }
 
     #[test]
+    #[test]
+    fn aceita_operacoes_de_delta_validas() {
+        assert!(validar_operacao("criado").is_ok());
+        assert!(validar_operacao("atualizado").is_ok());
+        assert!(validar_operacao("removido").is_ok());
+        assert!(validar_operacao("excluido").is_err());
+    }
+
+    #[test]
+    fn rejeita_dados_nulos_ou_grandes() {
+        assert!(validar_dados(&Value::Null).is_err());
+        assert!(validar_dados(&serde_json::json!({"titulo": "valido"})).is_ok());
+        assert!(validar_dados(&Value::String("x".repeat(TAMANHO_MAXIMO_DADOS))).is_err());
+    }
+
+    #[test]
+    fn valida_chave_de_idempotencia() {
+        assert!(validar_idempotencia("operacao-123").is_ok());
+        assert!(validar_idempotencia("").is_err());
+        assert!(validar_idempotencia(&"x".repeat(129)).is_err());
+    }
+
     fn valida_cursor_object_id() {
         assert!(validar_cursor("507f1f77bcf86cd799439011").is_ok());
         assert!(validar_cursor("cursor-invalido").is_err());
