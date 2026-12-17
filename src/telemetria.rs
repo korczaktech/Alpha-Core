@@ -444,7 +444,11 @@ impl ServicoTelemetria {
             inicio_em: acumulador.inicio_em,
             fim_em,
             gerado_em: fim_em,
-            expira_em_data: DateTime::from_millis(fim_em.saturating_add((self.retencao_dias as i64) * 86_400).saturating_mul(1000)),
+            expira_em_data: DateTime::from_millis(
+                fim_em
+                    .saturating_add((self.retencao_dias as i64) * 86_400)
+                    .saturating_mul(1000),
+            ),
             requisicoes: acumulador.requisicoes,
             requisicoes_por_segundo: acumulador.requisicoes as f64 / duracao,
             aceitas: acumulador.aceitas,
@@ -455,7 +459,10 @@ impl ServicoTelemetria {
             latencia_maxima_ms: acumulador.latencia_maxima_us / 1000,
             latencia_buckets,
             contas_ativas: acumulador.contas_ativas.len() as u64,
-            planos: planos.into_iter().map(|(plano, contas)| ContadorPlano { plano, contas }).collect(),
+            planos: planos
+                .into_iter()
+                .map(|(plano, contas)| ContadorPlano { plano, contas })
+                .collect(),
             aplicativos,
             rotas,
             status_http,
@@ -472,13 +479,20 @@ impl ServicoTelemetria {
             .await
             .map_err(|erro| format!("Falha ao consultar telemetria: {erro}"))?;
         let mut resultados = Vec::new();
-        while let Some(resumo) = cursor.try_next().await.map_err(|erro| format!("Falha ao ler telemetria: {erro}"))? {
+        while let Some(resumo) = cursor
+            .try_next()
+            .await
+            .map_err(|erro| format!("Falha ao ler telemetria: {erro}"))?
+        {
             resultados.push(resumo);
         }
         Ok(resultados)
     }
 
-    pub async fn consultar_auditoria(&self, limite: i64) -> Result<Vec<RegistroAuditoriaAgregada>, String> {
+    pub async fn consultar_auditoria(
+        &self,
+        limite: i64,
+    ) -> Result<Vec<RegistroAuditoriaAgregada>, String> {
         let resumos = self.consultar_resumos(limite.clamp(1, 1440)).await?;
         let mut registros = Vec::new();
         for resumo in resumos {
@@ -497,7 +511,12 @@ impl ServicoTelemetria {
         Ok(registros)
     }
 
-    pub async fn registrar_heartbeat(&self, aplicativo: &str, versao: &str, estado: &str) -> Result<(), String> {
+    pub async fn registrar_heartbeat(
+        &self,
+        aplicativo: &str,
+        versao: &str,
+        estado: &str,
+    ) -> Result<(), String> {
         if !estado_heartbeat_valido(estado) {
             return Err("entrada:Estado de heartbeat invalido".to_owned());
         }
@@ -533,7 +552,11 @@ impl ServicoTelemetria {
             .await
             .map_err(|erro| format!("Falha ao consultar heartbeats: {erro}"))?;
         let mut resultados = Vec::new();
-        while let Some(item) = cursor.try_next().await.map_err(|erro| format!("Falha ao ler heartbeats: {erro}"))? {
+        while let Some(item) = cursor
+            .try_next()
+            .await
+            .map_err(|erro| format!("Falha ao ler heartbeats: {erro}"))?
+        {
             resultados.push(EstadoAplicativo {
                 aplicativo: item.aplicativo,
                 versao: item.versao,
@@ -545,16 +568,29 @@ impl ServicoTelemetria {
         Ok(resultados)
     }
 
-    pub async fn consultar_saude(&self, versao: &str, aplicativos_configurados: Vec<String>) -> Result<SaudePrivada, String> {
+    pub async fn consultar_saude(
+        &self,
+        versao: &str,
+        aplicativos_configurados: Vec<String>,
+    ) -> Result<SaudePrivada, String> {
         let consultado_em = agora();
-        let mongodb = if self.cliente.database("admin").run_command(doc! { "ping": 1 }).await.is_ok() {
+        let mongodb = if self
+            .cliente
+            .database("admin")
+            .run_command(doc! { "ping": 1 })
+            .await
+            .is_ok()
+        {
             "operacional"
         } else {
             "indisponivel"
         };
         let mut aplicativos = self.consultar_aplicativos().await?;
         for aplicativo in aplicativos_configurados {
-            if !aplicativos.iter().any(|item| item.aplicativo == aplicativo) {
+            if !aplicativos
+                .iter()
+                .any(|item| item.aplicativo == aplicativo)
+            {
                 aplicativos.push(EstadoAplicativo {
                     aplicativo,
                     versao: String::new(),
@@ -566,7 +602,12 @@ impl ServicoTelemetria {
         aplicativos.sort_by(|a, b| a.aplicativo.cmp(&b.aplicativo));
         Ok(SaudePrivada {
             servico: "alpha-core".to_owned(),
-            estado: if mongodb == "operacional" { "operacional" } else { "degradado" }.to_owned(),
+            estado: if mongodb == "operacional" {
+                "operacional"
+            } else {
+                "degradado"
+            }
+            .to_owned(),
             versao: versao.to_owned(),
             mongodb: mongodb.to_owned(),
             iniciado_em: self.iniciado_em,
