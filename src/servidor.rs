@@ -517,6 +517,7 @@ mod testes {
             emissor: "korczaktech".to_owned(),
             audiencia: "alpha-core".to_owned(),
             plano: Some("fundador".to_owned()),
+            identificador_token: None,
         };
         let token = encode(&Header::new(Algorithm::HS256), &dados, &EncodingKey::from_secret(segredo)).unwrap();
         let conteudo = montar_conteudo_assinado(
