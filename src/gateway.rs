@@ -14,6 +14,7 @@ use axum::response::{IntoResponse, Response};
 
 use crate::configuracao::Configuracao;
 use crate::eventos::ServicoEventos;
+use crate::sincronizacao::ServicoSincronizacao;
 use crate::limites::{Limitador, ProtetorRepeticao};
 use crate::modelos::{IdentidadeAutenticada, RespostaErro};
 use crate::seguranca::{PartesAssinatura, data_dentro_da_validade, montar_conteudo_assinado, validade_nonce, validar_assinatura, validar_token};
@@ -24,6 +25,7 @@ pub struct EstadoAplicacao {
     pub limitador: Arc<Limitador>,
     pub protetor_repeticao: Arc<ProtetorRepeticao>,
     pub eventos: Option<Arc<ServicoEventos>>,
+    pub sincronizacao: Option<Arc<ServicoSincronizacao>>,
 }
 
 impl EstadoAplicacao {
@@ -33,11 +35,17 @@ impl EstadoAplicacao {
             limitador: Arc::new(Limitador::novo()),
             protetor_repeticao: Arc::new(ProtetorRepeticao::novo()),
             eventos: None,
+            sincronizacao: None,
         }
     }
 
     pub fn com_eventos(mut self, eventos: Arc<ServicoEventos>) -> Self {
         self.eventos = Some(eventos);
+        self
+    }
+
+    pub fn com_sincronizacao(mut self, sincronizacao: Arc<ServicoSincronizacao>) -> Self {
+        self.sincronizacao = Some(sincronizacao);
         self
     }
 }
