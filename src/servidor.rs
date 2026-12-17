@@ -1,6 +1,6 @@
 use std::net::SocketAddr;
 
-use axum::extract::{Extension, Path, Query, State};
+use axum::extract::{Extension, Path, State};
 use axum::http::{HeaderName, Method, StatusCode, header::AUTHORIZATION};
 use axum::middleware;
 use axum::routing::{get, post};
