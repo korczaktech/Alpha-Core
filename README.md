@@ -6,7 +6,7 @@ O Alpha Core centraliza autenticação, autorização, roteamento de eventos, si
 
 ## Estado do projeto
 
-- [x] Fase 0 — Fundação e infraestrutura (estrutura inicial em preparação)
+- [ ] Fase 0 — Fundação e infraestrutura (estrutura inicial criada; validação da CI pendente)
 - [ ] Fase 1 — Porteiro, Gateway e Segurança
 - [ ] Fase 2 — Roteador de Eventos e Barramento
 - [ ] Fase 3 — Delta Sync e Sincronização
@@ -28,7 +28,7 @@ cp .env.example .env
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace --all-targets --all-features
-cargo build --release
+cargo build --workspace --release
 ```
 
 O arquivo `.env` é local e não deve ser versionado. Configure segredos reais somente no gerenciador de variáveis do ambiente de execução.
