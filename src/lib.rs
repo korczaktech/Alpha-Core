@@ -5,6 +5,7 @@ pub mod gateway;
 pub mod identidades;
 pub mod limites;
 pub mod modelos;
+pub mod provisionamento;
 pub mod seguranca;
 pub mod servidor;
 pub mod sincronizacao;
