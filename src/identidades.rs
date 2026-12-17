@@ -266,6 +266,9 @@ impl ServicoIdentidades {
 
     pub async fn revogar_token(&self, revogacao: RevogacaoToken) -> Result<(), String> {
         validar_identificador(&revogacao.identificador_token, "identificador_token")?;
+        if revogacao.identificador_token.len() < 16 {
+            return Err("entrada:O identificador do token precisa ter ao menos 16 caracteres".to_owned());
+        }
         let agora = DateTime::now().timestamp_millis() / 1000;
         if revogacao.expira_em <= agora || revogacao.expira_em > agora.saturating_add(31_536_000) {
             return Err("entrada:A expiracao precisa estar no futuro e limitada a 365 dias".to_owned());
@@ -319,6 +322,90 @@ mod testes {
         assert!(validar_identificador("instalacao_01", "identificador").is_ok());
         assert!(validar_identificador("../admin", "identificador").is_err());
         assert!(validar_identificador("", "aplicativo").is_err());
+    }
+
+    #[tokio::test]
+    #[ignore = "requer MONGODB_URI_TESTE apontando para um banco descartavel"]
+    async fn gerencia_rotacao_revogacao_e_replay_de_identidades() {
+        use std::collections::{HashMap, HashSet};
+        use std::time::Duration;
+
+        use ed25519_dalek::{Signer, SigningKey};
+        use mongodb::Client;
+        use uuid::Uuid;
+
+        let uri = std::env::var("MONGODB_URI_TESTE").expect("Configure MONGODB_URI_TESTE");
+        let cliente = Client::with_uri_str(&uri).await.unwrap();
+        let nome_banco = format!("alpha_core_identidades_{}", Uuid::new_v4().simple());
+        let chave_antiga = SigningKey::from_bytes(&[31_u8; 32]);
+        let chave_nova = SigningKey::from_bytes(&[32_u8; 32]);
+        let mut chaves = HashMap::new();
+        chaves.insert("instalacao-01".to_owned(), chave_antiga.verifying_key());
+        let mut chaves_aplicativos = HashMap::new();
+        chaves_aplicativos.insert("acta".to_owned(), chaves);
+        let mut versoes_aplicativos = HashMap::new();
+        versoes_aplicativos.insert("acta".to_owned(), vec!["1.0.0".to_owned()]);
+        let configuracao = Configuracao {
+            mongodb_uri: uri.clone(),
+            mongodb_banco: nome_banco.clone(),
+            endereco: "127.0.0.1:8080".parse().unwrap(),
+            nivel_log: "info".to_owned(),
+            confiar_ip_encaminhado: false,
+            segredo_token: b"segredo-de-teste-com-mais-de-32-bytes".to_vec(),
+            emissor_token: "korczaktech".to_owned(),
+            audiencia_token: "alpha-core".to_owned(),
+            versoes_aplicativos,
+            chaves_aplicativos,
+            origens_permitidas: Vec::new(),
+            limite_por_ip: 100,
+            limite_por_conta: 50,
+            janela_limite_segundos: 60,
+            tamanho_maximo_corpo: 65_536,
+            tolerancia_assinatura_segundos: 300,
+            aplicativo_administrativo: "alpha-admin".to_owned(),
+            sujeitos_fundadores: HashSet::new(),
+            intervalo_telemetria_segundos: 60,
+            retencao_telemetria_dias: 90,
+            identificador_chave_servidor: "alpha-core-test".to_owned(),
+            chave_privada_servidor: None,
+        };
+        let servico = ServicoIdentidades::conectar(&cliente, &configuracao).await.unwrap();
+        let conteudo = b"mensagem assinada";
+        let assinatura_antiga = STANDARD.encode(chave_antiga.sign(conteudo).to_bytes());
+        assert!(servico.validar_assinatura("acta", "instalacao-01", &assinatura_antiga, conteudo).await.is_ok());
+
+        servico.registrar_chave(&configuracao, NovaChavePublica {
+            aplicativo: "acta".to_owned(),
+            identificador: "instalacao-02".to_owned(),
+            chave_publica: STANDARD.encode(chave_nova.verifying_key().to_bytes()),
+        }).await.unwrap();
+        let assinatura_nova = STANDARD.encode(chave_nova.sign(conteudo).to_bytes());
+        assert!(servico.validar_assinatura("acta", "instalacao-02", &assinatura_nova, conteudo).await.is_ok());
+
+        assert!(servico.revogar_chave(RevogacaoChave {
+            aplicativo: "acta".to_owned(),
+            identificador: "instalacao-01".to_owned(),
+            motivo: "rotacao concluida".to_owned(),
+        }).await.unwrap());
+        assert!(servico.validar_assinatura("acta", "instalacao-01", &assinatura_antiga, conteudo).await.is_err());
+        assert!(servico.validar_assinatura("acta", "instalacao-02", &assinatura_nova, conteudo).await.is_ok());
+
+        assert!(servico.registrar_nonce("acta", "instalacao-02", "nonce-integracao-0001", Duration::from_secs(600)).await.unwrap());
+        assert!(!servico.registrar_nonce("acta", "instalacao-02", "nonce-integracao-0001", Duration::from_secs(600)).await.unwrap());
+
+        let agora = DateTime::now().timestamp_millis() / 1000;
+        servico.revogar_token(RevogacaoToken {
+            identificador_token: "token-integracao-00000001".to_owned(),
+            expira_em: agora + 3600,
+        }).await.unwrap();
+        assert!(servico.token_revogado("token-integracao-00000001").await.unwrap());
+
+        let chaves = servico.consultar_chaves("acta").await.unwrap();
+        assert_eq!(chaves.len(), 2);
+        assert!(chaves.iter().any(|chave| chave.identificador == "instalacao-01" && chave.estado == "revogada"));
+        assert!(chaves.iter().any(|chave| chave.identificador == "instalacao-02" && chave.estado == "ativa"));
+
+        cliente.database(&nome_banco).drop().await.unwrap();
     }
 
     #[test]
