@@ -82,7 +82,10 @@ Os valores do arquivo de exemplo sao ilustrativos e precisam ser substituidos an
 - O Cofre de Identidade persiste chaves por aplicativo, revogacoes JWT e nonces atomicos.
 - Eventos e confirmacoes sao isolados pelo sujeito autenticado.
 - As respostas protegidas podem ser assinadas pelo servidor com Ed25519; requer CHAVE_PRIVADA_SERVIDOR.
-- O protocolo usa dominios de assinatura versionados; clientes novos enviam x-versao-assinatura: 1.\n- A compatibilidade legada fica habilitada durante a migracao e pode ser bloqueada com ACEITAR_ASSINATURA_LEGADA=false.\n- As respostas protegidas incluem versao, algoritmo, identificador de chave e assinatura quando CHAVE_PRIVADA_SERVIDOR estiver configurada.\n- ML-DSA-65 esta apenas previsto, nao habilitado.
+- O protocolo usa dominios de assinatura versionados; clientes novos enviam x-versao-assinatura: 1.
+- A compatibilidade legada fica habilitada durante a migracao e pode ser bloqueada com ACEITAR_ASSINATURA_LEGADA=false.
+- As respostas protegidas incluem versao, algoritmo, identificador de chave e assinatura quando CHAVE_PRIVADA_SERVIDOR estiver configurada.
+- ML-DSA-65 esta apenas previsto, nao habilitado.
 - Limites independentes sao aplicados por IP e conta.
 - O corpo da requisicao possui tamanho maximo configuravel.
 - CORS usa lista explicita de origens.
