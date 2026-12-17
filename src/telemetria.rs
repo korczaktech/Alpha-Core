@@ -678,15 +678,23 @@ mod testes {
 
         servico.registrar_requisicao("acta", "1.0.0", "POST", "/api/v1/gateway/verificar", 200, 12_000);
         servico.registrar_requisicao("acta", "nao_permitida", "POST", "/api/v1/gateway/verificar", 426, 8_000);
+        servico.registrar_requisicao("alpha-admin", "1.0.0", "POST", "/api/v1/privado/telemetria/resumo", 200, 20_000);
         servico.registrar_identidade("conta-teste", Some("pro"));
         assert!(servico.descarregar().await.unwrap());
 
         let resumos = servico.consultar_resumos(10).await.unwrap();
         assert_eq!(resumos.len(), 1);
-        assert_eq!(resumos[0].requisicoes, 2);
+        assert_eq!(resumos[0].requisicoes, 3);
         assert_eq!(resumos[0].versoes_bloqueadas, 1);
         assert_eq!(resumos[0].contas_ativas, 1);
         assert_eq!(resumos[0].planos[0].contas, 1);
+        assert_eq!(resumos[0].auditoria.len(), 2);
+        let documento = mongodb::bson::to_document(&resumos[0]).unwrap();
+        assert!(!documento.contains_key("sujeito"));
+        assert!(!documento.to_string().contains("conta-teste"));
+        let auditoria = servico.consultar_auditoria(10).await.unwrap();
+        assert!(auditoria.iter().any(|item| item.motivo == "acesso_privado_concedido"));
+        assert!(auditoria.iter().any(|item| item.motivo == "versao_bloqueada"));
 
         servico.registrar_heartbeat("acta", "1.0.0", "operacional").await.unwrap();
         let aplicativos = servico.consultar_aplicativos().await.unwrap();
