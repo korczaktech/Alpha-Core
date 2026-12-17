@@ -74,7 +74,6 @@ pub struct RevogacaoChave {
 #[derive(Clone, Debug, Deserialize)]
 pub struct RevogacaoToken {
     pub identificador_token: String,
-    pub expira_em: i64,
 }
 
 impl ServicoIdentidades {
@@ -270,13 +269,11 @@ impl ServicoIdentidades {
             return Err("entrada:O identificador do token precisa ter ao menos 16 caracteres".to_owned());
         }
         let agora = DateTime::now().timestamp_millis() / 1000;
-        if revogacao.expira_em <= agora || revogacao.expira_em > agora.saturating_add(31_536_000) {
-            return Err("entrada:A expiracao precisa estar no futuro e limitada a 365 dias".to_owned());
-        }
+        let expira_em = agora.saturating_add(31_536_000);
         let documento = DocumentoRevogacao {
             jti: revogacao.identificador_token,
-            expira_em: revogacao.expira_em,
-            expira_em_data: DateTime::from_millis(revogacao.expira_em.saturating_mul(1000)),
+            expira_em,
+            expira_em_data: DateTime::from_millis(expira_em.saturating_mul(1000)),
             revogada_em: DateTime::now(),
         };
         match self.revogacoes.insert_one(documento).await {
@@ -394,7 +391,6 @@ mod testes {
         let agora = DateTime::now().timestamp_millis() / 1000;
         servico.revogar_token(RevogacaoToken {
             identificador_token: "token-integracao-00000001".to_owned(),
-            expira_em: agora + 3600,
         }).await.unwrap();
         assert!(servico.token_revogado("token-integracao-00000001").await.unwrap());
 
