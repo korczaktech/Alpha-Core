@@ -17,16 +17,10 @@ jobs:
     name: Format, lint, test and build
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout SHA-256
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          git init --object-format=sha256
-          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
-          autenticacao="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
-          git -c http.https://github.com/.extraheader="AUTHORIZATION: basic $autenticacao" fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
-          git checkout --force -B main refs/remotes/origin/main
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: main
 
       - name: Install stable Rust
         uses: dtolnay/rust-toolchain@stable
