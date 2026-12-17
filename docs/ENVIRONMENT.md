@@ -1,32 +1,53 @@
 # Ambiente e configuração
 
-## Variáveis iniciais
+## Variáveis do Gateway
 
-| Variável | Uso | Obrigatória na Fase 0 |
+| Variável | Obrigatória | Uso |
 |---|---|---|
-| `APP_ENV` | Ambiente de execução | Não |
-| `BIND_ADDR` | Endereço de bind planejado para o servidor | Não |
-| `LOG_LEVEL` | Nível de log planejado | Não |
-| `MONGODB_URI` | URI de conexão do MongoDB Atlas | Não |
-| `MONGODB_DATABASE` | Nome do banco lógico | Não |
-
-Os nomes acima são a convenção inicial. A validação e o carregamento efetivo serão implementados nas fases correspondentes.
+| CHAVE_TOKEN | Sim | Segredo de validação dos JWT, mínimo 32 bytes |
+| VERSOES_APLICATIVOS | Sim | Lista JSON de versões permitidas por aplicativo |
+| CHAVES_PUBLICAS_APLICATIVOS | Sim | Chaves públicas Ed25519 por aplicativo e instalação |
+| BIND_ADDR | Não | Endereço de escuta, padrão 0.0.0.0:10000 |
+| LOG_LEVEL | Não | Nível dos registros, padrão info |
+| EMISSOR_TOKEN | Não | Emissor esperado nos JWT |
+| AUDIENCIA_TOKEN | Não | Audiência esperada nos JWT |
+| ORIGENS_PERMITIDAS | Não | Lista JSON de origens CORS; padrão [] |
+| CONFIAR_IP_ENCAMINHADO | Não | Usa CF-Connecting-IP quando a aplicação está atrás da borda confiável do Render |
+| LIMITE_REQUISICOES_IP | Não | Limite por IP e janela; padrão 120 |
+| LIMITE_REQUISICOES_CONTA | Não | Limite por conta e janela; padrão 60 |
+| JANELA_LIMITE_SEGUNDOS | Não | Duração da janela; padrão 60 |
+| TAMANHO_MAXIMO_CORPO_BYTES | Não | Limite de corpo; padrão 65536 e máximo 1048576 |
+| TOLERANCIA_ASSINATURA_SEGUNDOS | Não | Janela de validade da assinatura; padrão 300 |
 
 ## Desenvolvimento local
 
-1. Instale Rust stable e Cargo.
+1. Instale Rust 1.88 ou superior e Cargo.
 2. Clone o repositório.
-3. Copie `.env.example` para `.env`.
-4. Preencha apenas configurações locais necessárias.
-5. Execute os comandos de qualidade documentados no README.
+3. Copie .env.example para .env.
+4. Gere um segredo aleatório para CHAVE_TOKEN.
+5. Cadastre pelo menos uma versão permitida e uma chave pública válida para cada aplicativo habilitado.
+6. Execute os comandos de qualidade documentados no README.
+
+Os valores de .env.example são ilustrativos. O serviço não inicia enquanto as configurações obrigatórias não forem substituídas por valores válidos.
 
 ## Segredos
 
-- Nunca faça commit de `.env`, tokens, senhas, certificados privados ou URI com credenciais.
+- Nunca faça commit de .env, tokens, senhas, certificados privados ou URI com credenciais.
 - Use variáveis protegidas do Render para segredos de produção.
 - Use credenciais de menor privilégio para cada ambiente.
-- Não exponha `MONGODB_URI` ao frontend, website de testes ou aplicativo Android.
-- Não registre tokens, senhas ou dados sensíveis em logs.
+- Não exponha CHAVE_TOKEN ou MONGODB_URI ao frontend, website de testes ou aplicativo Android.
+- Não registre tokens, assinaturas completas, chaves privadas ou dados sensíveis em logs.
+
+## Chaves de assinatura
+
+Cada instalação de aplicativo deve possuir um par Ed25519 próprio. A chave privada fica no dispositivo e nunca é enviada ao servidor. O Alpha Core recebe somente a chave pública em Base64, associada ao identificador da instalação.
+
+Para gerar uma chave de teste fora do repositório com OpenSSL:
+
+    openssl genpkey -algorithm ED25519 -out chave-privada.pem
+    openssl pkey -in chave-privada.pem -pubout -outform DER | tail -c 32 | base64 -w 0
+
+A chave privada não deve ser enviada ao GitHub nem configurada no Render. O segundo comando imprime somente a chave pública codificada.
 
 ## MongoDB Atlas
 
@@ -34,4 +55,6 @@ A conexão será implementada posteriormente. Na configuração do Atlas, usar u
 
 ## Render
 
-O serviço Render será configurado para executar o backend quando a Fase 1 fornecer um servidor HTTP com inicialização e health check. Não implantar o binário de fundação da Fase 0 como serviço web: ele não abre porta e termina imediatamente.
+O render.yaml e o Dockerfile preparam o serviço HTTP para implantação. Antes de implantar, configure CHAVE_TOKEN, VERSOES_APLICATIVOS e CHAVES_PUBLICAS_APLICATIVOS no ambiente do serviço.
+
+O serviço usa a rota /saude para health check. O cabeçalho CF-Connecting-IP só é considerado quando CONFIAR_IP_ENCAMINHADO estiver habilitado e o tráfego chegar pela borda confiável da hospedagem. Não use X-Forwarded-For como fonte única de IP para decisões de segurança.
