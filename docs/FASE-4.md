@@ -16,7 +16,7 @@ A coleta e feita no Gateway em memoria. Um processo assincrono agrega os contado
 - Contagem de contas ativas por intervalo, sem persistir identificadores de conta.
 - Contagem por plano quando o JWT informa a claim opcional `plano`.
 - Auditoria agregada de recusas de autenticacao, autorizacao, repeticao, versao e limite.
-- Heartbeat autenticado por aplicativo e versao, com validade de 180 segundos.
+- Heartbeat autenticado por aplicativo e versao, com estado declarado `operacional` ou `degradado` e validade de 180 segundos.
 - Estado privado do servico e verificacao de conectividade MongoDB.
 - Persistencia periodica e expiracao TTL dos resumos.
 - Acesso administrativo restrito simultaneamente ao aplicativo administrativo, ao sujeito fundador cadastrado e a uma permissao especifica.
@@ -28,7 +28,7 @@ A coleta e feita no Gateway em memoria. Um processo assincrono agrega os contado
 3. Depois da autenticacao, o sujeito e o plano sao contabilizados em memoria. O identificador do sujeito nao e gravado no MongoDB.
 4. O coletor troca o acumulador ativo por um novo e persiste um unico documento agregado. Se a gravacao falhar, os contadores retirados sao mesclados de volta ao acumulador.
 5. O MongoDB remove os resumos apos o periodo de retencao configurado.
-6. Cada aplicativo pode enviar heartbeat assinado. O ultimo sinal e atualizado por aplicativo, sem criar um documento para cada requisicao.
+6. Cada aplicativo pode enviar heartbeat assinado. O ultimo sinal e atualizado por aplicativo, sem criar um documento para cada requisicao. O aplicativo informa seu proprio estado; o Alpha Core nao inspeciona os processos internos do cliente.
 
 A telemetria limita a cardinalidade das dimensoes mantidas em memoria. Rotas com identificadores variaveis sao normalizadas. Corpos, tokens, assinaturas, IPs e identificadores de conta nao sao persistidos pela telemetria.
 
@@ -47,7 +47,7 @@ Todas as rotas usam POST, JSON, token Bearer, versao cadastrada, assinatura Ed25
 
 | Metodo | Rota | Permissao adicional | Funcao |
 |---|---|---|---|
-| POST | `/api/v1/telemetria/heartbeat` | `telemetria:enviar` | Atualiza o heartbeat do aplicativo autenticado |
+| POST | `/api/v1/telemetria/heartbeat` | `telemetria:enviar` | Atualiza o heartbeat do aplicativo autenticado; corpo: `{"estado":"operacional"}` ou `{"estado":"degradado"}` |
 | POST | `/api/v1/privado/telemetria/resumo` | Fundador + `telemetria:ler` ou `governanca:ler` | Consulta resumos agregados |
 | POST | `/api/v1/privado/telemetria/saude` | Fundador + `telemetria:ler` ou `governanca:ler` | Consulta saude do Alpha Core, MongoDB e heartbeats |
 | POST | `/api/v1/privado/telemetria/auditoria` | Fundador + `telemetria:ler` ou `governanca:ler` | Consulta recusas e falhas agregadas |
