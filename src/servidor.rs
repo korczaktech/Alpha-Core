@@ -312,7 +312,10 @@ fn obter_telemetria(estado: &EstadoAplicacao) -> Result<&ServicoTelemetria, (Sta
     })
 }
 
-fn erro_telemetria(_erro: String) -> (StatusCode, Json<RespostaErro>) {
+fn erro_telemetria(erro: String) -> (StatusCode, Json<RespostaErro>) {
+    if let Some(mensagem) = erro.strip_prefix("entrada:") {
+        return resposta_evento(StatusCode::BAD_REQUEST, "dados_telemetria_invalidos", mensagem);
+    }
     resposta_evento(
         StatusCode::SERVICE_UNAVAILABLE,
         "falha_na_telemetria",
