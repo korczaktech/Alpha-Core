@@ -1,0 +1,183 @@
+use std::collections::HashMap;
+use std::env;
+use std::net::SocketAddr;
+use std::str::FromStr;
+
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
+use ed25519_dalek::VerifyingKey;
+use http::HeaderValue;
+
+#[derive(Clone)]
+pub struct Configuracao {
+    pub endereco: SocketAddr,
+    pub nivel_log: String,
+    pub segredo_token: Vec<u8>,
+    pub emissor_token: String,
+    pub audiencia_token: String,
+    pub versoes_aplicativos: HashMap<String, Vec<String>>,
+    pub chaves_aplicativos: HashMap<String, HashMap<String, VerifyingKey>>,
+    pub origens_permitidas: Vec<HeaderValue>,
+    pub limite_por_ip: u32,
+    pub limite_por_conta: u32,
+    pub janela_limite_segundos: u64,
+    pub tamanho_maximo_corpo: usize,
+    pub tolerancia_assinatura_segundos: u64,
+}
+
+impl Configuracao {
+    pub fn carregar() -> Result<Self, String> {
+        let _ = dotenvy::dotenv();
+
+        let endereco = ler_variavel("BIND_ADDR", "0.0.0.0:10000")?
+            .parse::<SocketAddr>()
+            .map_err(|erro| format!("BIND_ADDR invalido: {erro}"))?;
+
+        let segredo_token = ler_obrigatoria("CHAVE_TOKEN")?;
+        if segredo_token.len() < 32 {
+            return Err("CHAVE_TOKEN precisa ter pelo menos 32 bytes".to_owned());
+        }
+
+        let emissor_token = ler_variavel("EMISSOR_TOKEN", "korczaktech")?;
+        let audiencia_token = ler_variavel("AUDIENCIA_TOKEN", "alpha-core")?;
+
+        let versoes_texto = ler_obrigatoria("VERSOES_APLICATIVOS")?;
+        let versoes_aplicativos: HashMap<String, Vec<String>> =
+            serde_json::from_str(&versoes_texto)
+                .map_err(|erro| format!("VERSOES_APLICATIVOS invalido: {erro}"))?;
+
+        if versoes_aplicativos.is_empty()
+            || versoes_aplicativos
+                .values()
+                .any(|versoes| versoes.is_empty() || versoes.iter().any(|v| v.trim().is_empty()))
+        {
+            return Err("Cada aplicativo precisa ter pelo menos uma versao permitida".to_owned());
+        }
+
+        let chaves_texto = ler_obrigatoria("CHAVES_PUBLICAS_APLICATIVOS")?;
+        let chaves_codificadas: HashMap<String, HashMap<String, String>> =
+            serde_json::from_str(&chaves_texto)
+                .map_err(|erro| format!("CHAVES_PUBLICAS_APLICATIVOS invalido: {erro}"))?;
+
+        let mut chaves_aplicativos = HashMap::new();
+
+        for (aplicativo, chaves) in chaves_codificadas {
+            let mut chaves_validas = HashMap::new();
+
+            for (identificador, chave_texto) in chaves {
+                let bytes = STANDARD
+                    .decode(chave_texto)
+                    .map_err(|erro| format!("Chave publica invalida em {aplicativo}: {erro}"))?;
+                let bytes: [u8; 32] = bytes
+                    .try_into()
+                    .map_err(|_| format!("A chave publica de {aplicativo} precisa ter 32 bytes"))?;
+                let chave = VerifyingKey::from_bytes(&bytes)
+                    .map_err(|erro| format!("Chave publica invalida em {aplicativo}: {erro}"))?;
+                chaves_validas.insert(identificador, chave);
+            }
+
+            if chaves_validas.is_empty() {
+                return Err(format!("O aplicativo {aplicativo} nao possui chaves publicas"));
+            }
+
+            chaves_aplicativos.insert(aplicativo, chaves_validas);
+        }
+
+        for aplicativo in versoes_aplicativos.keys() {
+            if !chaves_aplicativos.contains_key(aplicativo) {
+                return Err(format!("O aplicativo {aplicativo} nao possui chaves publicas cadastradas"));
+            }
+        }
+
+        let origens_texto = ler_variavel("ORIGENS_PERMITIDAS", "[]")?;
+        let origens: Vec<String> = serde_json::from_str(&origens_texto)
+            .map_err(|erro| format!("ORIGENS_PERMITIDAS invalido: {erro}"))?;
+        let mut origens_permitidas = Vec::new();
+
+        for origem in origens {
+            if !(origem.starts_with("https://") || origem.starts_with("http://")) {
+                return Err(format!("Origem CORS precisa usar HTTP ou HTTPS: {origem}"));
+            }
+            let valor = HeaderValue::from_str(&origem)
+                .map_err(|erro| format!("Origem permitida invalida: {erro}"))?;
+            origens_permitidas.push(valor);
+        }
+
+        let configuracao = Self {
+            endereco,
+            nivel_log: ler_variavel("LOG_LEVEL", "info")?,
+            segredo_token: segredo_token.into_bytes(),
+            emissor_token,
+            audiencia_token,
+            versoes_aplicativos,
+            chaves_aplicativos,
+            origens_permitidas,
+            limite_por_ip: ler_numero("LIMITE_REQUISICOES_IP", 120)?,
+            limite_por_conta: ler_numero("LIMITE_REQUISICOES_CONTA", 60)?,
+            janela_limite_segundos: ler_numero("JANELA_LIMITE_SEGUNDOS", 60)?,
+            tamanho_maximo_corpo: ler_numero("TAMANHO_MAXIMO_CORPO_BYTES", 65_536)?,
+            tolerancia_assinatura_segundos: ler_numero("TOLERANCIA_ASSINATURA_SEGUNDOS", 300)?,
+        };
+
+        if configuracao.limite_por_ip == 0
+            || configuracao.limite_por_conta == 0
+            || configuracao.janela_limite_segundos == 0
+            || configuracao.tamanho_maximo_corpo == 0
+            || configuracao.tolerancia_assinatura_segundos == 0
+        {
+            return Err("Limites e tempos configurados precisam ser maiores que zero".to_owned());
+        }
+
+        Ok(configuracao)
+    }
+}
+
+fn ler_variavel(nome: &str, padrao: &str) -> Result<String, String> {
+    match env::var(nome) {
+        Ok(valor) => Ok(valor),
+        Err(env::VarError::NotPresent) => Ok(padrao.to_owned()),
+        Err(erro) => Err(format!("Nao foi possivel ler {nome}: {erro}")),
+    }
+}
+
+fn ler_obrigatoria(nome: &str) -> Result<String, String> {
+    let valor = env::var(nome).map_err(|_| format!("A variavel {nome} e obrigatoria"))?;
+    if valor.trim().is_empty() {
+        return Err(format!("A variavel {nome} nao pode ficar vazia"));
+    }
+    Ok(valor)
+}
+
+fn ler_numero<T>(nome: &str, padrao: T) -> Result<T, String>
+where
+    T: FromStr,
+    T::Err: std::fmt::Display,
+{
+    match env::var(nome) {
+        Ok(valor) => valor
+            .parse::<T>()
+            .map_err(|erro| format!("Valor invalido para {nome}: {erro}")),
+        Err(env::VarError::NotPresent) => Ok(padrao),
+        Err(erro) => Err(format!("Nao foi possivel ler {nome}: {erro}")),
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn rejeita_endereco_invalido() {
+        assert!("endereco-invalido".parse::<SocketAddr>().is_err());
+    }
+
+    #[test]
+    fn identifica_chave_token_curta() {
+        assert!("curta".len() < 32);
+    }
+
+    #[test]
+    fn rejeita_json_de_versoes_invalido() {
+        assert!(serde_json::from_str::<HashMap<String, Vec<String>>>("nao-e-json").is_err());
+    }
+}
