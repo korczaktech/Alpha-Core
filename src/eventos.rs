@@ -405,8 +405,6 @@ mod testes {
 #[cfg(test)]
 mod testes_integracao {
     use super::*;
-    use uuid::Uuid;
-
     #[tokio::test]
     #[ignore = "requer MONGODB_URI_TESTE apontando para um banco descartavel"]
     async fn isola_entregas_e_idempotencia_por_conta() {
