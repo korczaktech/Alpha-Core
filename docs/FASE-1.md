@@ -90,7 +90,7 @@ O token precisa conter a permissao gateway:acessar.
 
 - Os contadores e nonces desta fase ficam em memoria. Reiniciar a instancia reinicia esses registros.
 - Em multiplas instancias, os limites nao sao globais. Um armazenamento compartilhado podera ser considerado em uma fase posterior.
-- O endereco de conexao e usado para o limite por IP. Cabecalhos encaminhados por proxies nao sao confiados automaticamente.
+- O endereco de conexao e usado para o limite por IP. Em hospedagem atras de proxy confiavel, CONFIAR_IP_ENCAMINHADO pode ser ativado para usar o ultimo endereco valido de X-Forwarded-For. Ative essa opcao somente quando o proxy de entrada for controlado pela plataforma de hospedagem.
 - A protecao de nonce reduz repeticoes durante a janela configurada, mas nao substitui idempotencia de operacoes de negocio.
 - As chaves publicas sao carregadas de configuracao de ambiente. Cadastro persistente, revogacao dinamica e rotacao automatizada ficam para a Fase 5.
 - A rota de saude nao exige autenticacao e nao retorna telemetria privada.
