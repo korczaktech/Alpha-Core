@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use futures_util::TryStreamExt;
 use mongodb::bson::{DateTime, Document, doc, oid::ObjectId};
-use mongodb::options::{IndexOptions, ReturnDocument};
+use mongodb::options::IndexOptions;
 use mongodb::{Client, Collection, IndexModel};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -19,6 +19,7 @@ pub struct ServicoSincronizacao {
     inscricoes: Collection<DocumentoInscricao>,
 }
 
+#[allow(dead_code)]
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct DocumentoDelta {
     #[serde(rename = "_id")]
@@ -36,6 +37,7 @@ struct DocumentoDelta {
     idempotencia: String,
 }
 
+#[allow(dead_code)]
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct DocumentoInscricao {
     #[serde(rename = "_id")]
@@ -204,7 +206,7 @@ impl ServicoSincronizacao {
 
         if let Some(existente) = self
             .deltas
-            .find_one(doc! { "origem": origem, "idempotencia": &novo.chave_idempotencia })
+            .find_one(doc! { "origem": origem, "idempotencia": &chave_idempotencia })
             .await
             .map_err(|erro| format!("Falha ao consultar idempotencia do delta: {erro}"))?
         {
@@ -237,6 +239,7 @@ impl ServicoSincronizacao {
         let agora = DateTime::now().timestamp_millis() / 1000;
         let validade = novo.validade_segundos.unwrap_or(VALIDADE_PADRAO).clamp(60, VALIDADE_PADRAO);
         let expira_em = agora.saturating_add(validade as i64);
+        let chave_idempotencia = novo.chave_idempotencia.clone();
         let documento = DocumentoDelta {
             id: ObjectId::new(),
             origem: origem.to_owned(),
@@ -249,7 +252,7 @@ impl ServicoSincronizacao {
             criado_em: agora,
             expira_em,
             expira_em_data: DateTime::from_millis(expira_em.saturating_mul(1000)),
-            idempotencia: novo.chave_idempotencia,
+            idempotencia: chave_idempotencia.clone(),
         };
         let id_delta = documento.id.to_hex();
 
