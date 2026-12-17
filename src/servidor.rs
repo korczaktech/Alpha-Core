@@ -49,7 +49,13 @@ pub async fn executar() -> Result<(), String> {
     .await?;
     let coletor = telemetria.clone();
     tokio::spawn(async move { coletor.executar().await });
-    let aplicacao = construir_aplicacao_com_servicos(configuracao, Some(eventos), Some(sincronizacao), Some(telemetria), Some(std::sync::Arc::new(identidades)));
+    let aplicacao = construir_aplicacao_com_servicos(
+        configuracao,
+        Some(eventos),
+        Some(sincronizacao),
+        Some(telemetria),
+        Some(std::sync::Arc::new(identidades)),
+    );
 
     let ouvinte = tokio::net::TcpListener::bind(endereco)
         .await
