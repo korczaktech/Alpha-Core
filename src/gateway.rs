@@ -10,6 +10,7 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 
 use crate::configuracao::Configuracao;
+use crate::eventos::ServicoEventos;
 use crate::limites::{Limitador, ProtetorRepeticao};
 use crate::modelos::{IdentidadeAutenticada, RespostaErro};
 use crate::seguranca::{
@@ -22,6 +23,7 @@ pub struct EstadoAplicacao {
     pub configuracao: Arc<Configuracao>,
     pub limitador: Arc<Limitador>,
     pub protetor_repeticao: Arc<ProtetorRepeticao>,
+    pub eventos: Option<Arc<ServicoEventos>>,
 }
 
 impl EstadoAplicacao {
@@ -30,7 +32,13 @@ impl EstadoAplicacao {
             configuracao: Arc::new(configuracao),
             limitador: Arc::new(Limitador::novo()),
             protetor_repeticao: Arc::new(ProtetorRepeticao::novo()),
+            eventos: None,
         }
+    }
+
+    pub fn com_eventos(mut self, eventos: Arc<ServicoEventos>) -> Self {
+        self.eventos = Some(eventos);
+        self
     }
 }
 
