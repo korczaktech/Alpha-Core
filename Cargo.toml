@@ -1,9 +1,9 @@
 [package]
 name = "alpha-core"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
-rust-version = "1.85"
-description = "Núcleo central de comunicação, sincronização e governança do K-HUB."
+rust-version = "1.88"
+description = "Nucleo central de comunicacao, sincronizacao e governanca do K-HUB."
 publish = false
 
 [lib]
@@ -13,6 +13,22 @@ path = "src/lib.rs"
 [[bin]]
 name = "alpha-core"
 path = "src/main.rs"
+
+[dependencies]
+axum = { version = "0.8", features = ["http1", "json", "tokio"] }
+base64 = "0.22"
+dotenvy = "0.15"
+ed25519-dalek = "2"
+hex = "0.4"
+http = "1"
+jsonwebtoken = "9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync"] }
+tower-http = { version = "0.6", features = ["cors", "trace"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [profile.release]
 lto = "thin"
