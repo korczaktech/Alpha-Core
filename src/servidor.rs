@@ -213,10 +213,15 @@ struct ConsultaTelemetria {
     limite: Option<i64>,
 }
 
+#[derive(Debug, Deserialize)]
+struct HeartbeatAplicativo {
+    estado: Option<String>,
+}
+
 async fn registrar_heartbeat(
     State(estado): State<EstadoAplicacao>,
     Extension(identidade): Extension<IdentidadeAutenticada>,
-    Json(_pedido): Json<ConsultaTelemetria>,
+    Json(pedido): Json<HeartbeatAplicativo>,
 ) -> Result<Json<ResultadoOperacao>, (StatusCode, Json<RespostaErro>)> {
     if !identidade
         .permissoes
@@ -231,7 +236,7 @@ async fn registrar_heartbeat(
     }
     let servico = obter_telemetria(&estado)?;
     servico
-        .registrar_heartbeat(&identidade.aplicativo, &identidade.versao)
+        .registrar_heartbeat(&identidade.aplicativo, &identidade.versao, pedido.estado.as_deref().unwrap_or("operacional"))
         .await
         .map_err(erro_telemetria)?;
     Ok(Json(ResultadoOperacao { concluido: true }))
