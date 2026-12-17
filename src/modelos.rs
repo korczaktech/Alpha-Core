@@ -16,6 +16,8 @@ pub struct DadosToken {
     pub emissor: String,
     #[serde(rename = "aud")]
     pub audiencia: String,
+    #[serde(default)]
+    pub plano: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -23,6 +25,7 @@ pub struct IdentidadeAutenticada {
     pub sujeito: String,
     pub aplicativo: String,
     pub permissoes: Vec<String>,
+    pub plano: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
