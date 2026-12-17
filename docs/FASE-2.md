@@ -25,7 +25,7 @@ O aplicativo de origem e o destinatario sao identificados pelo token validado. O
 |---|---|---|
 | POST | /api/v1/eventos/inscricoes | Substitui as inscricoes ativas do aplicativo |
 | POST | /api/v1/eventos | Publica um evento e cria entregas para os inscritos |
-| GET | /api/v1/eventos/receber?limite=10 | Retira eventos disponiveis para o aplicativo |
+| POST | /api/v1/eventos/receber | Retira eventos disponiveis para o aplicativo |
 | POST | /api/v1/eventos/{id}/confirmar | Confirma uma entrega |
 | POST | /api/v1/eventos/{id}/falhar | Registra falha e agenda nova tentativa |
 
@@ -61,7 +61,7 @@ A validade padrao e de sete dias. O valor aceito e limitado entre 60 segundos e 
 
 A chave de idempotencia evita a criacao duplicada da mesma entrega para a mesma origem e destinatario.
 
-## Entrega e confirmacao
+Corpo para retirada de entregas:\n\n    {\n      "limite": 10\n    }\n\n## Entrega e confirmacao
 
 A leitura reserva atomicamente uma entrega por ate 60 segundos. Se o aplicativo nao confirmar, a entrega volta a ficar disponivel quando a reserva expirar.
 
