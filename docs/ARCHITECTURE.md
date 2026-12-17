@@ -38,7 +38,7 @@
 
 A arquitetura inicial preve Render Free e MongoDB Atlas Free. Os limites de CPU, memoria, armazenamento, conexoes e disponibilidade devem ser confirmados no momento da implantacao e medidos em testes. Nao sao tratados como garantias permanentes da plataforma.
 
-Os servicos de eventos e sincronizacao reutilizam um unico cliente MongoDB para evitar pools de conexao redundantes.
+Os cinco modulos reutilizam um unico cliente MongoDB. O pool e limitado a 10 conexoes, com timeouts de 10 segundos e descarte de conexoes ociosas apos 60 segundos. O runtime Tokio usa uma thread para reduzir memoria fixa no plano gratuito. Os limitadores locais mantem no maximo 20.000 identificadores; a deteccao de replay e distribuida pelo MongoDB.
 
 ## Estado
 
