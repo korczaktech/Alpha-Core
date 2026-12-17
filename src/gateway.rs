@@ -209,6 +209,7 @@ pub async fn validar_requisicao(
         caminho,
         &data_texto,
         &nonce,
+        &token,
         &bytes_corpo,
     );
 
