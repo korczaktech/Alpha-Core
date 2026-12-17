@@ -311,7 +311,7 @@ mod testes {
         let conteudo = montar_conteudo_assinado_legado(partes, b"{}");
         let token = hex::encode(Sha256::digest(b"token"));
         let corpo = hex::encode(Sha256::digest(b"{}"));
-        let esperado = format!("POST\\n/rota\\nacta\\n1.0.0\\ninstalacao-1\\n100\\nnonce\\n{token}\\n{corpo}");
+        let esperado = format!("POST\n/rota\nacta\n1.0.0\ninstalacao-1\n100\nnonce\n{token}\n{corpo}");
         assert_eq!(conteudo, esperado.as_bytes());
     }
 
