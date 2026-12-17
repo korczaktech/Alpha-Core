@@ -46,13 +46,7 @@ impl Limitador {
                 true
             }
             None => {
-                registros.insert(
-                    identificador,
-                    RegistroLimite {
-                        inicio: agora,
-                        quantidade: 1,
-                    },
-                );
+                registros.insert(identificador, RegistroLimite { inicio: agora, quantidade: 1 });
                 true
             }
         }
