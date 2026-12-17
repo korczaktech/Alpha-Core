@@ -130,12 +130,14 @@ fn construir_aplicacao_com_servicos(
             HeaderName::from_static("x-chave-id"),
             HeaderName::from_static("x-data-assinatura"),
             HeaderName::from_static("x-nonce"),
+            HeaderName::from_static("x-versao-assinatura"),
             HeaderName::from_static("x-assinatura"),
         ])
         .expose_headers([
             HeaderName::from_static("x-assinatura-servidor"),
             HeaderName::from_static("x-chave-servidor-id"),
             HeaderName::from_static("x-algoritmo-servidor"),
+            HeaderName::from_static("x-versao-assinatura-servidor"),
         ])
         .max_age(std::time::Duration::from_secs(600));
 
