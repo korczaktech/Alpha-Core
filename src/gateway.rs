@@ -1,6 +1,6 @@
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::Json;
 use axum::body::{Body, to_bytes};
@@ -18,6 +18,7 @@ use crate::limites::{Limitador, ProtetorRepeticao};
 use crate::modelos::{IdentidadeAutenticada, RespostaErro};
 use crate::seguranca::{PartesAssinatura, data_dentro_da_validade, montar_conteudo_assinado, validade_nonce, validar_assinatura, validar_token};
 use crate::sincronizacao::ServicoSincronizacao;
+use crate::telemetria::ServicoTelemetria;
 
 #[derive(Clone)]
 pub struct EstadoAplicacao {
@@ -26,6 +27,7 @@ pub struct EstadoAplicacao {
     pub protetor_repeticao: Arc<ProtetorRepeticao>,
     pub eventos: Option<Arc<ServicoEventos>>,
     pub sincronizacao: Option<Arc<ServicoSincronizacao>>,
+    pub telemetria: Option<Arc<ServicoTelemetria>>,
 }
 
 impl EstadoAplicacao {
@@ -36,6 +38,7 @@ impl EstadoAplicacao {
             protetor_repeticao: Arc::new(ProtetorRepeticao::novo()),
             eventos: None,
             sincronizacao: None,
+            telemetria: None,
         }
     }
 
@@ -48,9 +51,28 @@ impl EstadoAplicacao {
         self.sincronizacao = Some(sincronizacao);
         self
     }
+
+    pub fn com_telemetria(mut self, telemetria: Arc<ServicoTelemetria>) -> Self {
+        self.telemetria = Some(telemetria);
+        self
+    }
 }
 
 pub async fn validar_requisicao(State(estado): State<EstadoAplicacao>, requisicao: Request<Body>, proxima: Next) -> Response {
+    let metodo = requisicao.method().as_str().to_owned();
+    let caminho = requisicao.uri().path().to_owned();
+    let aplicativo = ler_cabecalho(requisicao.headers(), "x-aplicativo").unwrap_or_else(|| "desconhecido".to_owned());
+    let versao = ler_cabecalho(requisicao.headers(), "x-versao-aplicativo").unwrap_or_else(|| "desconhecida".to_owned());
+    let inicio = Instant::now();
+    let resposta = validar_requisicao_interna(State(estado.clone()), requisicao, proxima).await;
+    if let Some(telemetria) = &estado.telemetria {
+        let latencia = inicio.elapsed().as_micros().min(u128::from(u64::MAX)) as u64;
+        telemetria.registrar_requisicao(&aplicativo, &versao, &metodo, &caminho, resposta.status().as_u16(), latencia);
+    }
+    resposta
+}
+
+async fn validar_requisicao_interna(State(estado): State<EstadoAplicacao>, requisicao: Request<Body>, proxima: Next) -> Response {
     let (mut partes, corpo) = requisicao.into_parts();
     let tamanho_maximo = estado.configuracao.tamanho_maximo_corpo;
 
@@ -324,10 +346,14 @@ pub async fn validar_requisicao(State(estado): State<EstadoAplicacao>, requisica
         );
     }
 
+    if let Some(telemetria) = &estado.telemetria {
+        telemetria.registrar_identidade(&dados_token.sujeito, dados_token.plano.as_deref());
+    }
     partes.extensions.insert(IdentidadeAutenticada {
         sujeito: dados_token.sujeito,
         aplicativo,
         permissoes: dados_token.permissoes,
+        plano: dados_token.plano,
     });
 
     let requisicao_validada = Request::from_parts(partes, Body::from(bytes_corpo));
