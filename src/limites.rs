@@ -106,6 +106,37 @@ mod testes {
     }
 
     #[tokio::test]
+    async fn aplica_limite_de_forma_atomica_sob_concorrencia() {
+        use std::sync::Arc;
+
+        let limitador = Arc::new(Limitador::novo());
+        let mut tarefas = Vec::new();
+        for _ in 0..100 {
+            let limitador = limitador.clone();
+            tarefas.push(tokio::spawn(async move {
+                limitador.permitir("conta-concorrente".to_owned(), 10, Duration::from_secs(60)).await
+            }));
+        }
+        let mut permitidas = 0;
+        for tarefa in tarefas {
+            if tarefa.await.unwrap() {
+                permitidas += 1;
+            }
+        }
+        assert_eq!(permitidas, 10);
+    }
+
+    #[tokio::test]
+    async fn limita_memoria_de_identificadores_de_rate_limit() {
+        let limitador = Limitador::novo();
+        let janela = Duration::from_secs(60);
+        for indice in 0..20_000 {
+            assert!(limitador.permitir(format!("conta-{indice}"), 1, janela).await);
+        }
+        assert!(!limitador.permitir("conta-extra".to_owned(), 1, janela).await);
+    }
+
+    #[tokio::test]
     async fn separa_limites_por_identificador() {
         let limitador = Limitador::novo();
         let janela = Duration::from_secs(30);
