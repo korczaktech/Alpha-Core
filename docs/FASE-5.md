@@ -88,9 +88,9 @@ Quando `CHAVE_PRIVADA_SERVIDOR` esta configurada, todas as respostas das rotas p
 
 - `x-assinatura-servidor`
 - `x-chave-servidor-id`
-- `x-algoritmo-servidor: Ed25519`
+- `x-algoritmo-servidor: Ed25519`\n- `x-versao-assinatura-servidor: 1`
 
-A assinatura cobre o dominio `ALPHA-CORE-RESPONSE-V1`, metodo, caminho e query, status HTTP, nonce da requisicao e hash SHA-256 do corpo. O cliente obtem a chave publica em `/api/v1/identidades/chave-servidor` e deve validar a assinatura antes de aceitar a resposta.
+A assinatura cobre o dominio `ALPHA-CORE-RESPONSE-V1`, algoritmo, identificador da chave, metodo, caminho e query, status HTTP, nonce da requisicao e hash SHA-256 do corpo. O cliente obtem a chave publica em `/api/v1/identidades/chave-servidor` e deve validar a assinatura antes de aceitar a resposta.
 
 As respostas incluem `x-versao-assinatura-servidor: 1`. A chave privada do servidor e uma semente Ed25519 de 32 bytes em Base64. Ela deve ser configurada como segredo no ambiente de execucao, nunca no repositorio.
 
@@ -142,7 +142,7 @@ ML-DSA-65 nao esta implementado nem habilitado. A migracao real exigira bibliote
 
 | Variavel | Obrigatoria | Descricao |
 |---|---|---|
-| `IDENTIFICADOR_CHAVE_SERVIDOR` | Nao | Identificador publico da chave de assinatura do servidor; padrao `alpha-core-01` |
+| `IDENTIFICADOR_CHAVE_SERVIDOR` | Nao | Identificador publico da chave de assinatura do servidor; padrao `alpha-core-01` |\n| `ACEITAR_ASSINATURA_LEGADA` | Nao | Padrao `true` durante migracao; defina `false` depois que todos os clientes enviarem versao 1 |
 | `CHAVE_PRIVADA_SERVIDOR` | Para assinar respostas | Semente Ed25519 de 32 bytes codificada em Base64 |
 
 Geracao de chave em ambiente seguro:
