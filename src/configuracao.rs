@@ -40,7 +40,11 @@ impl Configuracao {
         let emissor_token = ler_variavel("EMISSOR_TOKEN", "korczaktech")?;
         let audiencia_token = ler_variavel("AUDIENCIA_TOKEN", "alpha-core")?;
 
-        let versoes_texto = ler_arquivo_obrigatorio("/etc/secrets/VERSOES_APLICATIVOS.JSON")?;
+        let versoes_texto = ler_arquivo_ou_variavel(
+            "/etc/secrets/VERSOES_APLICATIVOS.JSON",
+            "VERSOES_APLICATIVOS",
+            None,
+        )?;
         let versoes_aplicativos: HashMap<String, Vec<String>> =
             serde_json::from_str(&versoes_texto)
                 .map_err(|erro| format!("Arquivo VERSOES_APLICATIVOS.JSON invalido: {erro}"))?;
@@ -52,7 +56,11 @@ impl Configuracao {
             return Err("Cada aplicativo cadastrado precisa ter pelo menos uma versao permitida".to_owned());
         }
 
-        let chaves_texto = ler_arquivo_opcional("/etc/secrets/CHAVES_PUBLICAS.JSON", "{}")?;
+        let chaves_texto = ler_arquivo_ou_variavel(
+            "/etc/secrets/CHAVES_PUBLICAS.JSON",
+            "CHAVES_PUBLICAS_APLICATIVOS",
+            Some("{}"),
+        )?;
         let chaves_json = if chaves_texto.trim().is_empty() {
             "{}"
         } else {
@@ -202,21 +210,26 @@ mod testes {
     }
 }
 
-
-fn ler_arquivo_obrigatorio(caminho: &str) -> Result<String, String> {
-    let valor = std::fs::read_to_string(caminho)
-        .map_err(|erro| format!("Nao foi possivel ler {caminho}: {erro}"))?;
-    if valor.trim().is_empty() {
-        return Err(format!("O arquivo {caminho} nao pode ficar vazio"));
-    }
-    Ok(valor)
-}
-
-
-fn ler_arquivo_opcional(caminho: &str, padrao: &str) -> Result<String, String> {
+ 
+fn ler_arquivo_ou_variavel(
+    caminho: &str,
+    nome_variavel: &str,
+    padrao: Option<&str>,
+) -> Result<String, String> {
     match std::fs::read_to_string(caminho) {
-        Ok(valor) => Ok(valor),
-        Err(erro) if erro.kind() == std::io::ErrorKind::NotFound => Ok(padrao.to_owned()),
+        Ok(valor) if !valor.trim().is_empty() => Ok(valor),
+        Ok(_) | Err(ref erro) if erro.kind() == std::io::ErrorKind::NotFound => {
+            match env::var(nome_variavel) {
+                Ok(valor) if !valor.trim().is_empty() => Ok(valor),
+                Ok(_) => padrao
+                    .map(str::to_owned)
+                    .ok_or_else(|| format!("O arquivo {caminho} ou a variavel {nome_variavel} precisa conter dados")),
+                Err(env::VarError::NotPresent) => padrao
+                    .map(str::to_owned)
+                    .ok_or_else(|| format!("Configure o arquivo {caminho} ou a variavel {nome_variavel}")),
+                Err(erro) => Err(format!("Nao foi possivel ler {nome_variavel}: {erro}")),
+            }
+        }
         Err(erro) => Err(format!("Nao foi possivel ler {caminho}: {erro}")),
     }
 }
