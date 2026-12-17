@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::env;
 use std::net::SocketAddr;
 use std::str::FromStr;
@@ -26,6 +26,10 @@ pub struct Configuracao {
     pub janela_limite_segundos: u64,
     pub tamanho_maximo_corpo: usize,
     pub tolerancia_assinatura_segundos: u64,
+    pub aplicativo_administrativo: String,
+    pub sujeitos_fundadores: HashSet<String>,
+    pub intervalo_telemetria_segundos: u64,
+    pub retencao_telemetria_dias: u64,
 }
 
 impl Configuracao {
@@ -91,6 +95,23 @@ impl Configuracao {
             origens_permitidas.push(valor);
         }
 
+        let aplicativo_administrativo = ler_variavel("APLICATIVO_ADMINISTRATIVO", "alpha-admin")?;
+        if aplicativo_administrativo.trim().is_empty() {
+            return Err("APLICATIVO_ADMINISTRATIVO nao pode ficar vazio".to_owned());
+        }
+        let sujeitos_texto = ler_variavel("SUJEITOS_FUNDADORES", "[]")?;
+        let sujeitos_lista: Vec<String> = serde_json::from_str(&sujeitos_texto)
+            .map_err(|erro| format!("SUJEITOS_FUNDADORES invalido: {erro}"))?;
+        if sujeitos_lista.iter().any(|sujeito| sujeito.trim().is_empty()) {
+            return Err("SUJEITOS_FUNDADORES nao pode conter identificadores vazios".to_owned());
+        }
+        let sujeitos_fundadores: HashSet<String> = sujeitos_lista.into_iter().collect();
+        let intervalo_telemetria_segundos = ler_numero("INTERVALO_TELEMETRIA_SEGUNDOS", 60)?;
+        let retencao_telemetria_dias = ler_numero("RETENCAO_TELEMETRIA_DIAS", 90)?;
+        if intervalo_telemetria_segundos < 10 || !(1..=3650).contains(&retencao_telemetria_dias) {
+            return Err("Intervalo de telemetria precisa ser >= 10 segundos e retencao entre 1 e 3650 dias".to_owned());
+        }
+
         let configuracao = Self {
             mongodb_uri,
             mongodb_banco,
@@ -110,6 +131,10 @@ impl Configuracao {
             janela_limite_segundos: ler_numero("JANELA_LIMITE_SEGUNDOS", 60)?,
             tamanho_maximo_corpo: ler_numero("TAMANHO_MAXIMO_CORPO_BYTES", 65_536)?,
             tolerancia_assinatura_segundos: ler_numero("TOLERANCIA_ASSINATURA_SEGUNDOS", 300)?,
+            aplicativo_administrativo,
+            sujeitos_fundadores,
+            intervalo_telemetria_segundos,
+            retencao_telemetria_dias,
         };
 
         if configuracao.limite_por_ip == 0
