@@ -14,17 +14,20 @@ Disponibilizar uma entrada HTTP central para os aplicativos K-HUB, com verificac
 ## Ordem de validacao
 
 1. Limite de tamanho do corpo.
-2. Limite de requisicoes por IP de conexao.
-3. Identificacao do aplicativo.
-4. Validacao da versao permitida.
-5. Validacao do token JWT.
-6. Correspondencia entre aplicativo e token.
-7. Permissao gateway:acessar.
-8. Data da assinatura.
-9. Identificador unico da requisicao.
-10. Assinatura digital Ed25519.
-11. Bloqueio de repeticao.
-12. Limite de requisicoes por conta.
+2. Content-Type application/json.
+3. Validacao de objeto JSON.
+4. Limite de requisicoes por IP de conexao.
+5. Identificacao do aplicativo.
+6. Validacao da versao permitida.
+7. Validacao do token JWT.
+8. Correspondencia entre aplicativo e token.
+9. Permissao gateway:acessar.
+10. Correspondencia entre token e chave da instalacao.
+11. Data da assinatura.
+12. Identificador unico da requisicao.
+13. Assinatura digital Ed25519.
+14. Bloqueio de repeticao.
+15. Limite de requisicoes por conta.
 
 ## Assinatura das requisicoes
 
