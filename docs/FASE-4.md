@@ -15,7 +15,7 @@ A coleta e feita no Gateway em memoria. Um processo assincrono agrega os contado
 - Metricas por aplicativo, versao e rota normalizada.
 - Contagem de contas ativas por intervalo, sem persistir identificadores de conta.
 - Contagem por plano quando o JWT informa a claim opcional `plano`.
-- Auditoria agregada de recusas de autenticacao, autorizacao, repeticao, versao e limite.
+- Auditoria agregada de acessos privados concedidos e recusas de autenticacao, autorizacao, repeticao, versao e limite.
 - Heartbeat autenticado por aplicativo e versao, com estado declarado `operacional` ou `degradado` e validade de 180 segundos.
 - Estado privado do servico e verificacao de conectividade MongoDB.
 - Persistencia periodica e expiracao TTL dos resumos.
