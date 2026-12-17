@@ -1,7 +1,7 @@
 use std::net::SocketAddr;
 
 use axum::extract::{Extension, Path, Query, State};
-use axum::http::{header::AUTHORIZATION, HeaderName, Method, StatusCode};
+use axum::http::{HeaderName, Method, StatusCode, header::AUTHORIZATION};
 use axum::middleware;
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -11,20 +11,15 @@ use tracing_subscriber::EnvFilter;
 
 use crate::configuracao::Configuracao;
 use crate::eventos::{EventoRecebido, LimiteConsulta, NovaInscricao, NovoEvento, ResultadoOperacao, ResultadoPublicacao, ServicoEventos};
-use crate::gateway::{validar_requisicao, EstadoAplicacao};
+use crate::gateway::{EstadoAplicacao, validar_requisicao};
 use crate::modelos::{IdentidadeAutenticada, RespostaErro, RespostaGateway, RespostaSaude};
 use crate::{NOME_SERVICO, VERSAO_SERVICO};
 
 pub async fn executar() -> Result<(), String> {
     let configuracao = Configuracao::carregar()?;
-    let nivel_log = EnvFilter::try_new(&configuracao.nivel_log)
-        .unwrap_or_else(|_| EnvFilter::new("info"));
+    let nivel_log = EnvFilter::try_new(&configuracao.nivel_log).unwrap_or_else(|_| EnvFilter::new("info"));
 
-    tracing_subscriber::fmt()
-        .with_env_filter(nivel_log)
-        .with_target(false)
-        .compact()
-        .init();
+    tracing_subscriber::fmt().with_env_filter(nivel_log).with_target(false).compact().init();
 
     let endereco = configuracao.endereco;
     let eventos = ServicoEventos::conectar(&configuracao).await?;
@@ -36,23 +31,17 @@ pub async fn executar() -> Result<(), String> {
 
     tracing::info!(endereco = %endereco, "Alpha Core iniciado");
 
-    axum::serve(
-        ouvinte,
-        aplicacao.into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .with_graceful_shutdown(aguardar_encerramento())
-    .await
-    .map_err(|erro| format!("Falha no servidor HTTP: {erro}"))
+    axum::serve(ouvinte, aplicacao.into_make_service_with_connect_info::<SocketAddr>())
+        .with_graceful_shutdown(aguardar_encerramento())
+        .await
+        .map_err(|erro| format!("Falha no servidor HTTP: {erro}"))
 }
 
 fn construir_aplicacao(configuracao: Configuracao) -> Router {
     construir_aplicacao_com_eventos(configuracao, None)
 }
 
-fn construir_aplicacao_com_eventos(
-    configuracao: Configuracao,
-    eventos: Option<std::sync::Arc<ServicoEventos>>,
-) -> Router {
+fn construir_aplicacao_com_eventos(configuracao: Configuracao, eventos: Option<std::sync::Arc<ServicoEventos>>) -> Router {
     let tamanho_maximo = configuracao.tamanho_maximo_corpo;
     let origens = configuracao.origens_permitidas.clone();
     let estado = match eventos {
@@ -67,10 +56,7 @@ fn construir_aplicacao_com_eventos(
         .route("/api/v1/eventos/receber", get(receber_eventos))
         .route("/api/v1/eventos/:id/confirmar", post(confirmar_evento))
         .route("/api/v1/eventos/:id/falhar", post(registrar_falha_evento))
-        .route_layer(middleware::from_fn_with_state(
-            estado.clone(),
-            validar_requisicao,
-        ))
+        .route_layer(middleware::from_fn_with_state(estado.clone(), validar_requisicao))
         .with_state(estado);
 
     let cors = CorsLayer::new()
@@ -104,9 +90,7 @@ async fn consultar_saude() -> Json<RespostaSaude> {
     })
 }
 
-async fn verificar_acesso(
-    Extension(identidade): Extension<IdentidadeAutenticada>,
-) -> Json<RespostaGateway> {
+async fn verificar_acesso(Extension(identidade): Extension<IdentidadeAutenticada>) -> Json<RespostaGateway> {
     Json(RespostaGateway {
         autorizado: true,
         sujeito: identidade.sujeito,
@@ -115,7 +99,6 @@ async fn verificar_acesso(
     })
 }
 
-
 async fn inscrever_eventos(
     State(estado): State<EstadoAplicacao>,
     Extension(identidade): Extension<IdentidadeAutenticada>,
@@ -123,8 +106,7 @@ async fn inscrever_eventos(
 ) -> Result<Json<ResultadoOperacao>, (StatusCode, Json<RespostaErro>)> {
     validar_permissao(&identidade)?;
     let servico = obter_eventos(&estado)?;
-    servico.inscrever(&identidade.aplicativo, pedido.tipos).await
-        .map_err(erro_evento)?;
+    servico.inscrever(&identidade.aplicativo, pedido.tipos).await.map_err(erro_evento)?;
     Ok(Json(ResultadoOperacao { concluido: true }))
 }
 
@@ -135,9 +117,7 @@ async fn publicar_evento(
 ) -> Result<Json<ResultadoPublicacao>, (StatusCode, Json<RespostaErro>)> {
     validar_permissao(&identidade)?;
     let servico = obter_eventos(&estado)?;
-    servico.publicar(&identidade.aplicativo, pedido).await
-        .map(Json)
-        .map_err(erro_evento)
+    servico.publicar(&identidade.aplicativo, pedido).await.map(Json).map_err(erro_evento)
 }
 
 async fn receber_eventos(
@@ -147,7 +127,9 @@ async fn receber_eventos(
 ) -> Result<Json<Vec<EventoRecebido>>, (StatusCode, Json<RespostaErro>)> {
     validar_permissao(&identidade)?;
     let servico = obter_eventos(&estado)?;
-    servico.receber(&identidade.aplicativo, consulta.limite.unwrap_or(10)).await
+    servico
+        .receber(&identidade.aplicativo, consulta.limite.unwrap_or(10))
+        .await
         .map(Json)
         .map_err(erro_evento)
 }
@@ -159,10 +141,13 @@ async fn confirmar_evento(
 ) -> Result<Json<ResultadoOperacao>, (StatusCode, Json<RespostaErro>)> {
     validar_permissao(&identidade)?;
     let servico = obter_eventos(&estado)?;
-    let concluido = servico.confirmar(&identidade.aplicativo, &id).await
-        .map_err(erro_evento)?;
+    let concluido = servico.confirmar(&identidade.aplicativo, &id).await.map_err(erro_evento)?;
     if !concluido {
-        return Err(resposta_evento(StatusCode::NOT_FOUND, "evento_nao_encontrado", "O evento nao existe ou nao pertence a este aplicativo"));
+        return Err(resposta_evento(
+            StatusCode::NOT_FOUND,
+            "evento_nao_encontrado",
+            "O evento nao existe ou nao pertence a este aplicativo",
+        ));
     }
     Ok(Json(ResultadoOperacao { concluido }))
 }
@@ -174,46 +159,60 @@ async fn registrar_falha_evento(
 ) -> Result<Json<ResultadoOperacao>, (StatusCode, Json<RespostaErro>)> {
     validar_permissao(&identidade)?;
     let servico = obter_eventos(&estado)?;
-    let concluido = servico.falhar(&identidade.aplicativo, &id).await
-        .map_err(erro_evento)?;
+    let concluido = servico.falhar(&identidade.aplicativo, &id).await.map_err(erro_evento)?;
     if !concluido {
-        return Err(resposta_evento(StatusCode::NOT_FOUND, "evento_nao_encontrado", "O evento nao existe ou nao pertence a este aplicativo"));
+        return Err(resposta_evento(
+            StatusCode::NOT_FOUND,
+            "evento_nao_encontrado",
+            "O evento nao existe ou nao pertence a este aplicativo",
+        ));
     }
     Ok(Json(ResultadoOperacao { concluido }))
 }
 
-fn obter_eventos(
-    estado: &EstadoAplicacao,
-) -> Result<&ServicoEventos, (StatusCode, Json<RespostaErro>)> {
+fn obter_eventos(estado: &EstadoAplicacao) -> Result<&ServicoEventos, (StatusCode, Json<RespostaErro>)> {
     estado.eventos.as_deref().ok_or_else(|| {
-        resposta_evento(StatusCode::SERVICE_UNAVAILABLE, "eventos_indisponiveis", "O barramento de eventos nao esta disponivel")
+        resposta_evento(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "eventos_indisponiveis",
+            "O barramento de eventos nao esta disponivel",
+        )
     })
 }
 
-fn validar_permissao(
-    identidade: &IdentidadeAutenticada,
-) -> Result<(), (StatusCode, Json<RespostaErro>)> {
-    if identidade.permissoes.iter().any(|permissao| permissao == "eventos:acessar" || permissao == "admin:*") {
+fn validar_permissao(identidade: &IdentidadeAutenticada) -> Result<(), (StatusCode, Json<RespostaErro>)> {
+    if identidade
+        .permissoes
+        .iter()
+        .any(|permissao| permissao == "eventos:acessar" || permissao == "admin:*")
+    {
         Ok(())
     } else {
-        Err(resposta_evento(StatusCode::FORBIDDEN, "permissao_insuficiente", "O token nao possui permissao para acessar o barramento de eventos"))
+        Err(resposta_evento(
+            StatusCode::FORBIDDEN,
+            "permissao_insuficiente",
+            "O token nao possui permissao para acessar o barramento de eventos",
+        ))
     }
 }
 
 fn erro_evento(erro: String) -> (StatusCode, Json<RespostaErro>) {
     let _ = erro;
-    resposta_evento(StatusCode::SERVICE_UNAVAILABLE, "falha_no_barramento", "Nao foi possivel concluir a operacao no barramento de eventos")
+    resposta_evento(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "falha_no_barramento",
+        "Nao foi possivel concluir a operacao no barramento de eventos",
+    )
 }
 
-fn resposta_evento(
-    status: StatusCode,
-    codigo: &str,
-    mensagem: &str,
-) -> (StatusCode, Json<RespostaErro>) {
-    (status, Json(RespostaErro {
-        codigo: codigo.to_owned(),
-        mensagem: mensagem.to_owned(),
-    }))
+fn resposta_evento(status: StatusCode, codigo: &str, mensagem: &str) -> (StatusCode, Json<RespostaErro>) {
+    (
+        status,
+        Json(RespostaErro {
+            codigo: codigo.to_owned(),
+            mensagem: mensagem.to_owned(),
+        }),
+    )
 }
 
 async fn aguardar_encerramento() {
@@ -227,10 +226,10 @@ mod testes {
     use super::*;
     use axum::body::Body;
     use axum::http::{HeaderValue, Request, StatusCode};
-    use base64::engine::general_purpose::STANDARD;
     use base64::Engine;
+    use base64::engine::general_purpose::STANDARD;
     use ed25519_dalek::{Signer, SigningKey};
-    use jsonwebtoken::{encode, Algorithm, EncodingKey, Header};
+    use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
     use std::collections::HashMap;
     use std::time::{SystemTime, UNIX_EPOCH};
     use tower::ServiceExt;
@@ -275,11 +274,7 @@ mod testes {
         criar_requisicao_assinada_com_nonce(chave, segredo, "identificador-unico-001")
     }
 
-    fn criar_requisicao_assinada_com_nonce(
-        chave: &SigningKey,
-        segredo: &[u8],
-        nonce: &str,
-    ) -> Request<Body> {
+    fn criar_requisicao_assinada_com_nonce(chave: &SigningKey, segredo: &[u8], nonce: &str) -> Request<Body> {
         let agora = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
         let data = agora.to_string();
         let corpo = b"{}".to_vec();
@@ -292,12 +287,7 @@ mod testes {
             emissor: "korczaktech".to_owned(),
             audiencia: "alpha-core".to_owned(),
         };
-        let token = encode(
-            &Header::new(Algorithm::HS256),
-            &dados,
-            &EncodingKey::from_secret(segredo),
-        )
-        .unwrap();
+        let token = encode(&Header::new(Algorithm::HS256), &dados, &EncodingKey::from_secret(segredo)).unwrap();
         let conteudo = montar_conteudo_assinado(
             "POST",
             "/api/v1/gateway/verificar",
