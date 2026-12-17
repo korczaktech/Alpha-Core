@@ -359,14 +359,7 @@ async fn consultar_auditoria(
 }
 
 fn validar_acesso_fundador(estado: &EstadoAplicacao, identidade: &IdentidadeAutenticada) -> Result<(), (StatusCode, Json<RespostaErro>)> {
-    validar_acesso_fundador_com_permissao(estado, identidade, "telemetria:ler")
-        .or_else(|erro| {
-            if identidade.permissoes.iter().any(|permissao| permissao == "governanca:ler" || permissao == "admin:*") {
-                Ok(())
-            } else {
-                Err(erro)
-            }
-        })
+    validar_acesso_fundador_com_permissoes(estado, identidade, &["telemetria:ler", "governanca:ler"])
 }
 
 fn validar_acesso_fundador_com_permissao(
@@ -374,9 +367,17 @@ fn validar_acesso_fundador_com_permissao(
     identidade: &IdentidadeAutenticada,
     permissao: &str,
 ) -> Result<(), (StatusCode, Json<RespostaErro>)> {
+    validar_acesso_fundador_com_permissoes(estado, identidade, &[permissao])
+}
+
+fn validar_acesso_fundador_com_permissoes(
+    estado: &EstadoAplicacao,
+    identidade: &IdentidadeAutenticada,
+    permissoes: &[&str],
+) -> Result<(), (StatusCode, Json<RespostaErro>)> {
     let aplicativo_autorizado = identidade.aplicativo == estado.configuracao.aplicativo_administrativo;
     let sujeito_autorizado = estado.configuracao.sujeitos_fundadores.contains(&identidade.sujeito);
-    let permissao_autorizada = identidade.permissoes.iter().any(|item| item == permissao || item == "admin:*");
+    let permissao_autorizada = identidade.permissoes.iter().any(|item| item == "admin:*" || permissoes.contains(&item.as_str()));
     if aplicativo_autorizado && sujeito_autorizado && permissao_autorizada {
         Ok(())
     } else {
