@@ -40,7 +40,7 @@ Todas as rotas de gestao exigem assinatura Ed25519, token valido, versao permiti
 | POST | `/api/v1/privado/identidades/chaves/registrar` | Cadastra chave publica para aplicativo existente |
 | POST | `/api/v1/privado/identidades/chaves/revogar` | Revoga uma chave ativa |
 | POST | `/api/v1/privado/identidades/chaves/consultar` | Consulta chaves ativas e revogadas |
-| POST | `/api/v1/privado/identidades/tokens/revogar` | Revoga JWT por identificador `jti` ate sua expiracao |
+| POST | `/api/v1/privado/identidades/tokens/revogar` | Revoga JWT por identificador `jti`; a revogacao e retida por ate 365 dias |
 | GET | `/api/v1/identidades/chave-servidor` | Publica a chave publica Ed25519 do servidor |
 | GET | `/api/v1/identidades/criptografia` | Publica o perfil criptografico e a preparacao pos-quantica |
 
@@ -68,8 +68,7 @@ Exemplo de revogacao de token:
 
 ```json
 {
-  "identificador_token": "JTI_UNICO_DO_TOKEN",
-  "expira_em": 1893456000
+  "identificador_token": "JTI_UNICO_DO_TOKEN"
 }
 ```
 
