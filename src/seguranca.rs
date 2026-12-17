@@ -83,7 +83,9 @@ mod testes {
     use super::*;
     use base64::engine::general_purpose::STANDARD;
     use ed25519_dalek::{Signer, SigningKey};
+    use jsonwebtoken::{encode, Algorithm, EncodingKey, Header};
     use std::collections::HashMap;
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     fn configuracao_com_chave(chave: &SigningKey) -> Configuracao {
         let mut chaves = HashMap::new();
@@ -155,6 +157,52 @@ mod testes {
     fn identifica_data_fora_da_janela() {
         assert!(data_dentro_da_validade(1_000, 1_100, 100));
         assert!(!data_dentro_da_validade(1_000, 1_101, 100));
+    }
+
+    #[test]
+    fn valida_token_jwt_ativo() {
+        let chave = SigningKey::from_bytes(&[10_u8; 32]);
+        let configuracao = configuracao_com_chave(&chave);
+        let agora = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+        let dados = DadosToken {
+            sujeito: "conta-teste".to_owned(),
+            aplicativo: "acta".to_owned(),
+            permissoes: vec!["gateway:acessar".to_owned()],
+            expira_em: agora + 120,
+            emissor: "korczaktech".to_owned(),
+            audiencia: "alpha-core".to_owned(),
+        };
+        let token = encode(
+            &Header::new(Algorithm::HS256),
+            &dados,
+            &EncodingKey::from_secret(&configuracao.segredo_token),
+        )
+        .unwrap();
+
+        assert!(validar_token(&token, &configuracao).is_ok());
+    }
+
+    #[test]
+    fn rejeita_token_jwt_expirado() {
+        let chave = SigningKey::from_bytes(&[11_u8; 32]);
+        let configuracao = configuracao_com_chave(&chave);
+        let agora = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+        let dados = DadosToken {
+            sujeito: "conta-teste".to_owned(),
+            aplicativo: "acta".to_owned(),
+            permissoes: vec!["gateway:acessar".to_owned()],
+            expira_em: agora.saturating_sub(120),
+            emissor: "korczaktech".to_owned(),
+            audiencia: "alpha-core".to_owned(),
+        };
+        let token = encode(
+            &Header::new(Algorithm::HS256),
+            &dados,
+            &EncodingKey::from_secret(&configuracao.segredo_token),
+        )
+        .unwrap();
+
+        assert!(validar_token(&token, &configuracao).is_err());
     }
 
     #[test]
