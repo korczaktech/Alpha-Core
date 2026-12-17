@@ -100,13 +100,15 @@ pub fn montar_conteudo_assinado(partes: PartesAssinatura<'_>, corpo: &[u8]) -> V
 pub fn montar_conteudo_resposta_assinada(
     metodo: &str,
     caminho: &str,
+    identificador_chave: &str,
     status: u16,
     nonce: &str,
     corpo: &[u8],
 ) -> Vec<u8> {
     let resumo_corpo = Sha256::digest(corpo);
     format!(
-        "ALPHA-CORE-RESPONSE-V1\n{}\n{}\n{}\n{}\n{}",
+        "ALPHA-CORE-RESPONSE-V1\\nEd25519\\n{}\\n{}\\n{}\\n{}\\n{}\\n{}",
+        identificador_chave,
         metodo,
         caminho,
         status,
