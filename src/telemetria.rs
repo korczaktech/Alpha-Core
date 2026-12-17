@@ -318,8 +318,7 @@ impl ServicoTelemetria {
             registrar_contador(contador, status, latencia_us);
         }
 
-        if status >= 400 {
-            let motivo = motivo_auditoria(status);
+        if let Some(motivo) = motivo_requisicao(status, caminho) {
             let chave_auditoria = (motivo.to_owned(), aplicativo, versao, status);
             if acumulador.auditoria.len() < 500 || acumulador.auditoria.contains_key(&chave_auditoria) {
                 *acumulador.auditoria.entry(chave_auditoria).or_default() += 1;
@@ -590,6 +589,16 @@ fn registrar_contador(contador: &mut ContadorBase, status: u16, latencia_us: u64
     }
 }
 
+fn motivo_requisicao(status: u16, caminho: &str) -> Option<&'static str> {
+    if (200..400).contains(&status) && caminho.starts_with("/api/v1/privado/") {
+        Some("acesso_privado_concedido")
+    } else if status >= 400 {
+        Some(motivo_auditoria(status))
+    } else {
+        None
+    }
+}
+
 fn motivo_auditoria(status: u16) -> &'static str {
     match status {
         401 => "autenticacao_rejeitada",
@@ -701,6 +710,19 @@ mod testes {
         assert_eq!(motivo_auditoria(426), "versao_bloqueada");
         assert_eq!(motivo_auditoria(429), "limite_excedido");
         assert_eq!(motivo_auditoria(503), "falha_interna");
+    }
+
+    #[test]
+    fn audita_acessos_privados_e_recusas() {
+        assert_eq!(
+            motivo_requisicao(200, "/api/v1/privado/telemetria/resumo"),
+            Some("acesso_privado_concedido")
+        );
+        assert_eq!(
+            motivo_requisicao(403, "/api/v1/privado/telemetria/resumo"),
+            Some("autorizacao_negada")
+        );
+        assert_eq!(motivo_requisicao(200, "/api/v1/eventos"), None);
     }
 
     #[test]
