@@ -194,6 +194,7 @@ mod testes {
             .header("authorization", format!("Bearer {token}"))
             .header("x-aplicativo", "acta")
             .header("x-versao-aplicativo", "1.0.0")
+            .header("content-type", "application/json")
             .header("x-chave-id", "instalacao-1")
             .header("x-data-assinatura", data)
             .header("x-nonce", nonce)
@@ -219,7 +220,8 @@ mod testes {
             .uri("/api/v1/gateway/verificar")
             .header("x-aplicativo", "acta")
             .header("x-versao-aplicativo", "0.9.0")
-            .body(Body::empty())
+            .header("content-type", "application/json")
+            .body(Body::from("{}"))
             .unwrap();
 
         let resposta = aplicacao.oneshot(requisicao).await.unwrap();
@@ -235,7 +237,8 @@ mod testes {
             .uri("/api/v1/gateway/verificar")
             .header("x-aplicativo", "acta")
             .header("x-versao-aplicativo", "1.0.0")
-            .body(Body::empty())
+            .header("content-type", "application/json")
+            .body(Body::from("{}"))
             .unwrap();
 
         let resposta = aplicacao.oneshot(requisicao).await.unwrap();
