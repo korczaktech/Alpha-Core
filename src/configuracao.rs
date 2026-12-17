@@ -168,6 +168,28 @@ where
     }
 }
 
+
+
+fn ler_arquivo_ou_variavel(caminho: &str, nome_variavel: &str, padrao: Option<&str>) -> Result<String, String> {
+    match std::fs::read_to_string(caminho) {
+        Ok(valor) if !valor.trim().is_empty() => return Ok(valor),
+        Ok(_) => {}
+        Err(erro) if erro.kind() == std::io::ErrorKind::NotFound => {}
+        Err(erro) => return Err(format!("Nao foi possivel ler {caminho}: {erro}")),
+    }
+
+    match env::var(nome_variavel) {
+        Ok(valor) if !valor.trim().is_empty() => Ok(valor),
+        Ok(_) => padrao
+            .map(str::to_owned)
+            .ok_or_else(|| format!("O arquivo {caminho} ou a variavel {nome_variavel} precisa conter dados")),
+        Err(env::VarError::NotPresent) => padrao
+            .map(str::to_owned)
+            .ok_or_else(|| format!("Configure o arquivo {caminho} ou a variavel {nome_variavel}")),
+        Err(erro) => Err(format!("Nao foi possivel ler {nome_variavel}: {erro}")),
+    }
+}
+
 #[cfg(test)]
 mod testes {
     use super::*;
@@ -190,25 +212,5 @@ mod testes {
     #[test]
     fn rejeita_json_de_versoes_invalido() {
         assert!(serde_json::from_str::<HashMap<String, Vec<String>>>("nao-e-json").is_err());
-    }
-}
-
-fn ler_arquivo_ou_variavel(caminho: &str, nome_variavel: &str, padrao: Option<&str>) -> Result<String, String> {
-    match std::fs::read_to_string(caminho) {
-        Ok(valor) if !valor.trim().is_empty() => return Ok(valor),
-        Ok(_) => {}
-        Err(erro) if erro.kind() == std::io::ErrorKind::NotFound => {}
-        Err(erro) => return Err(format!("Nao foi possivel ler {caminho}: {erro}")),
-    }
-
-    match env::var(nome_variavel) {
-        Ok(valor) if !valor.trim().is_empty() => Ok(valor),
-        Ok(_) => padrao
-            .map(str::to_owned)
-            .ok_or_else(|| format!("O arquivo {caminho} ou a variavel {nome_variavel} precisa conter dados")),
-        Err(env::VarError::NotPresent) => padrao
-            .map(str::to_owned)
-            .ok_or_else(|| format!("Configure o arquivo {caminho} ou a variavel {nome_variavel}")),
-        Err(erro) => Err(format!("Nao foi possivel ler {nome_variavel}: {erro}")),
     }
 }
