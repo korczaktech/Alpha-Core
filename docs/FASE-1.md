@@ -47,12 +47,13 @@ O token JWT usa HS256 e exige:
 
 - sub: identificador da conta.
 - app: identificador do aplicativo.
+- chave_id: identificador da chave publica Ed25519 vinculada a instalacao.
 - permissoes: lista de permissoes.
 - exp: expiracao.
 - iss: emissor configurado.
 - aud: audiencia configurada.
 
-O token precisa conter a permissao gateway:acessar.
+O token precisa conter a permissao gateway:acessar e o campo chave_id precisa corresponder ao cabecalho x-chave-id. Isso vincula a identidade autenticada a chave privada da instalacao.
 
 ## Variaveis obrigatorias
 
