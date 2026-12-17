@@ -2,21 +2,21 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::body::{to_bytes, Body};
+use axum::Json;
+use axum::body::{Body, to_bytes};
 use axum::extract::{ConnectInfo, State};
-use axum::http::{header::{AUTHORIZATION, CONTENT_TYPE}, HeaderMap, Request, StatusCode};
+use axum::http::{
+    HeaderMap, Request, StatusCode,
+    header::{AUTHORIZATION, CONTENT_TYPE},
+};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use axum::Json;
 
 use crate::configuracao::Configuracao;
 use crate::eventos::ServicoEventos;
 use crate::limites::{Limitador, ProtetorRepeticao};
 use crate::modelos::{IdentidadeAutenticada, RespostaErro};
-use crate::seguranca::{
-    data_dentro_da_validade, montar_conteudo_assinado, validar_assinatura, validar_token,
-    validade_nonce,
-};
+use crate::seguranca::{data_dentro_da_validade, montar_conteudo_assinado, validade_nonce, validar_assinatura, validar_token};
 
 #[derive(Clone)]
 pub struct EstadoAplicacao {
@@ -42,11 +42,7 @@ impl EstadoAplicacao {
     }
 }
 
-pub async fn validar_requisicao(
-    State(estado): State<EstadoAplicacao>,
-    requisicao: Request<Body>,
-    proxima: Next,
-) -> Response {
+pub async fn validar_requisicao(State(estado): State<EstadoAplicacao>, requisicao: Request<Body>, proxima: Next) -> Response {
     let (mut partes, corpo) = requisicao.into_parts();
     let tamanho_maximo = estado.configuracao.tamanho_maximo_corpo;
 
@@ -72,23 +68,14 @@ pub async fn validar_requisicao(
     };
 
     let endereco_ip = endereco_ip_encaminhado
-        .or_else(|| {
-            partes
-                .extensions
-                .get::<ConnectInfo<SocketAddr>>()
-                .map(|ConnectInfo(endereco)| endereco.ip())
-        })
+        .or_else(|| partes.extensions.get::<ConnectInfo<SocketAddr>>().map(|ConnectInfo(endereco)| endereco.ip()))
         .map(|endereco| endereco.to_string())
         .unwrap_or_else(|| "origem-desconhecida".to_owned());
 
     let janela = Duration::from_secs(estado.configuracao.janela_limite_segundos);
     if !estado
         .limitador
-        .permitir(
-            format!("ip:{endereco_ip}"),
-            estado.configuracao.limite_por_ip,
-            janela,
-        )
+        .permitir(format!("ip:{endereco_ip}"), estado.configuracao.limite_por_ip, janela)
         .await
     {
         return resposta_erro(
@@ -177,11 +164,7 @@ pub async fn validar_requisicao(
     let dados_token = match validar_token(&token, &estado.configuracao) {
         Ok(dados) => dados,
         Err(_) => {
-            return resposta_erro(
-                StatusCode::UNAUTHORIZED,
-                "token_invalido",
-                "A autenticacao da requisicao nao foi aceita",
-            );
+            return resposta_erro(StatusCode::UNAUTHORIZED, "token_invalido", "A autenticacao da requisicao nao foi aceita");
         }
     };
 
@@ -246,11 +229,7 @@ pub async fn validar_requisicao(
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |duracao| duracao.as_secs() as i64);
 
-    if !data_dentro_da_validade(
-        data,
-        agora,
-        estado.configuracao.tolerancia_assinatura_segundos,
-    ) {
+    if !data_dentro_da_validade(data, agora, estado.configuracao.tolerancia_assinatura_segundos) {
         return resposta_erro(
             StatusCode::UNAUTHORIZED,
             "assinatura_fora_da_validade",
@@ -292,11 +271,7 @@ pub async fn validar_requisicao(
         }
     };
 
-    let caminho = partes
-        .uri
-        .path_and_query()
-        .map(|valor| valor.as_str())
-        .unwrap_or(partes.uri.path());
+    let caminho = partes.uri.path_and_query().map(|valor| valor.as_str()).unwrap_or(partes.uri.path());
 
     let conteudo_assinado = montar_conteudo_assinado(
         partes.method.as_str(),
@@ -310,15 +285,7 @@ pub async fn validar_requisicao(
         &bytes_corpo,
     );
 
-    if validar_assinatura(
-        &estado.configuracao,
-        &aplicativo,
-        &identificador_chave,
-        &assinatura,
-        &conteudo_assinado,
-    )
-    .is_err()
-    {
+    if validar_assinatura(&estado.configuracao, &aplicativo, &identificador_chave, &assinatura, &conteudo_assinado).is_err() {
         return resposta_erro(
             StatusCode::UNAUTHORIZED,
             "assinatura_invalida",
@@ -329,26 +296,15 @@ pub async fn validar_requisicao(
     let identificador_repeticao = format!("{aplicativo}:{identificador_chave}:{nonce}");
     if !estado
         .protetor_repeticao
-        .registrar(
-            identificador_repeticao,
-            validade_nonce(estado.configuracao.tolerancia_assinatura_segundos),
-        )
+        .registrar(identificador_repeticao, validade_nonce(estado.configuracao.tolerancia_assinatura_segundos))
         .await
     {
-        return resposta_erro(
-            StatusCode::CONFLICT,
-            "requisicao_repetida",
-            "Esta requisicao ja foi recebida anteriormente",
-        );
+        return resposta_erro(StatusCode::CONFLICT, "requisicao_repetida", "Esta requisicao ja foi recebida anteriormente");
     }
 
     if !estado
         .limitador
-        .permitir(
-            format!("conta:{}", dados_token.sujeito),
-            estado.configuracao.limite_por_conta,
-            janela,
-        )
+        .permitir(format!("conta:{}", dados_token.sujeito), estado.configuracao.limite_por_conta, janela)
         .await
     {
         return resposta_erro(
