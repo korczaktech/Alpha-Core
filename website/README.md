@@ -13,3 +13,8 @@ O navegador precisa suportar Web Crypto Ed25519. Configure CORS no Alpha Core pa
 - Eventos e Delta Sync não possuem endpoint administrativo de leitura global. As páginas descrevem contratos e limites reais, sem inventar filas, entregas ou cursores.
 - Heartbeat representa o estado declarado pelo cliente e expira após 180 segundos.
 - ML-DSA-65 não está implementado nem habilitado.
+
+
+## CORS e assinatura de respostas
+
+No Render, inclua a origem exata do GitHub Pages em ORIGENS_PERMITIDAS como lista JSON de origens, sem o caminho /Alpha-Core. Use o domínio efetivamente configurado no Pages. O console assina requisições com Ed25519 V1. Nesta versão, a interface ainda não verifica criptograficamente as assinaturas das respostas do servidor; essa validação deve ser concluída antes de tratar o console como ferramenta administrativa definitiva.
