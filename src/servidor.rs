@@ -11,6 +11,7 @@ use tracing_subscriber::EnvFilter;
 
 use crate::configuracao::Configuracao;
 use crate::eventos::{EventoRecebido, LimiteConsulta, NovaInscricao, NovoEvento, ResultadoOperacao, ResultadoPublicacao, ServicoEventos};
+use crate::sincronizacao::{ConsultaDeltas, NovaInscricaoSincronizacao, NovoDelta, ResultadoConsultaDeltas, ResultadoPublicacaoDelta, ServicoSincronizacao};
 use crate::gateway::{EstadoAplicacao, validar_requisicao};
 use crate::modelos::{IdentidadeAutenticada, RespostaErro, RespostaGateway, RespostaSaude};
 use crate::{NOME_SERVICO, VERSAO_SERVICO};
@@ -23,7 +24,8 @@ pub async fn executar() -> Result<(), String> {
 
     let endereco = configuracao.endereco;
     let eventos = ServicoEventos::conectar(&configuracao).await?;
-    let aplicacao = construir_aplicacao_com_eventos(configuracao, Some(eventos));
+    let sincronizacao = ServicoSincronizacao::conectar(&configuracao).await?;
+    let aplicacao = construir_aplicacao_com_servicos(configuracao, Some(eventos), Some(sincronizacao));
 
     let ouvinte = tokio::net::TcpListener::bind(endereco)
         .await
@@ -39,16 +41,23 @@ pub async fn executar() -> Result<(), String> {
 
 #[cfg(test)]
 fn construir_aplicacao(configuracao: Configuracao) -> Router {
-    construir_aplicacao_com_eventos(configuracao, None)
+    construir_aplicacao_com_servicos(configuracao, None, None)
 }
 
-fn construir_aplicacao_com_eventos(configuracao: Configuracao, eventos: Option<std::sync::Arc<ServicoEventos>>) -> Router {
+fn construir_aplicacao_com_servicos(
+    configuracao: Configuracao,
+    eventos: Option<std::sync::Arc<ServicoEventos>>,
+    sincronizacao: Option<std::sync::Arc<ServicoSincronizacao>>,
+) -> Router {
     let tamanho_maximo = configuracao.tamanho_maximo_corpo;
     let origens = configuracao.origens_permitidas.clone();
-    let estado = match eventos {
+    let mut estado = match eventos {
         Some(eventos) => EstadoAplicacao::novo(configuracao).com_eventos(eventos),
         None => EstadoAplicacao::novo(configuracao),
     };
+    if let Some(sincronizacao) = sincronizacao {
+        estado = estado.com_sincronizacao(sincronizacao);
+    }
 
     let rotas_protegidas = Router::new()
         .route("/api/v1/gateway/verificar", post(verificar_acesso))
@@ -57,6 +66,9 @@ fn construir_aplicacao_com_eventos(configuracao: Configuracao, eventos: Option<s
         .route("/api/v1/eventos/receber", post(receber_eventos))
         .route("/api/v1/eventos/{id}/confirmar", post(confirmar_evento))
         .route("/api/v1/eventos/{id}/falhar", post(registrar_falha_evento))
+        .route("/api/v1/sincronizacao/inscricoes", post(inscrever_sincronizacao))
+        .route("/api/v1/sincronizacao/deltas", post(publicar_delta))
+        .route("/api/v1/sincronizacao/consultar", post(consultar_deltas))
         .route_layer(middleware::from_fn_with_state(estado.clone(), validar_requisicao))
         .with_state(estado);
 
@@ -135,6 +147,37 @@ async fn receber_eventos(
         .map_err(erro_evento)
 }
 
+async fn inscrever_sincronizacao(
+    State(estado): State<EstadoAplicacao>,
+    Extension(identidade): Extension<IdentidadeAutenticada>,
+    Json(pedido): Json<NovaInscricaoSincronizacao>,
+) -> Result<Json<ResultadoOperacao>, (StatusCode, Json<RespostaErro>)> {
+    validar_permissao_sincronizacao(&identidade)?;
+    let servico = obter_sincronizacao(&estado)?;
+    servico.inscrever(&identidade.aplicativo, pedido.recursos).await.map_err(erro_sincronizacao)?;
+    Ok(Json(ResultadoOperacao { concluido: true }))
+}
+
+async fn publicar_delta(
+    State(estado): State<EstadoAplicacao>,
+    Extension(identidade): Extension<IdentidadeAutenticada>,
+    Json(pedido): Json<NovoDelta>,
+) -> Result<Json<ResultadoPublicacaoDelta>, (StatusCode, Json<RespostaErro>)> {
+    validar_permissao_sincronizacao(&identidade)?;
+    let servico = obter_sincronizacao(&estado)?;
+    servico.publicar(&identidade.aplicativo, pedido).await.map(Json).map_err(erro_sincronizacao)
+}
+
+async fn consultar_deltas(
+    State(estado): State<EstadoAplicacao>,
+    Extension(identidade): Extension<IdentidadeAutenticada>,
+    Json(consulta): Json<ConsultaDeltas>,
+) -> Result<Json<ResultadoConsultaDeltas>, (StatusCode, Json<RespostaErro>)> {
+    validar_permissao_sincronizacao(&identidade)?;
+    let servico = obter_sincronizacao(&estado)?;
+    servico.consultar(&identidade.aplicativo, consulta).await.map(Json).map_err(erro_sincronizacao)
+}
+
 async fn confirmar_evento(
     State(estado): State<EstadoAplicacao>,
     Extension(identidade): Extension<IdentidadeAutenticada>,
@@ -179,6 +222,41 @@ fn obter_eventos(estado: &EstadoAplicacao) -> Result<&ServicoEventos, (StatusCod
             "O barramento de eventos nao esta disponivel",
         )
     })
+}
+
+fn obter_sincronizacao(estado: &EstadoAplicacao) -> Result<&ServicoSincronizacao, (StatusCode, Json<RespostaErro>)> {
+    estado.sincronizacao.as_deref().ok_or_else(|| {
+        resposta_evento(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "sincronizacao_indisponivel",
+            "O servico Delta Sync nao esta disponivel",
+        )
+    })
+}
+
+fn validar_permissao_sincronizacao(identidade: &IdentidadeAutenticada) -> Result<(), (StatusCode, Json<RespostaErro>)> {
+    if identidade
+        .permissoes
+        .iter()
+        .any(|permissao| permissao == "sincronizacao:acessar" || permissao == "admin:*")
+    {
+        Ok(())
+    } else {
+        Err(resposta_evento(
+            StatusCode::FORBIDDEN,
+            "permissao_insuficiente",
+            "O token nao possui permissao para acessar o Delta Sync",
+        ))
+    }
+}
+
+fn erro_sincronizacao(erro: String) -> (StatusCode, Json<RespostaErro>) {
+    let _ = erro;
+    resposta_evento(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "falha_na_sincronizacao",
+        "Nao foi possivel concluir a operacao de sincronizacao",
+    )
 }
 
 fn validar_permissao(identidade: &IdentidadeAutenticada) -> Result<(), (StatusCode, Json<RespostaErro>)> {
