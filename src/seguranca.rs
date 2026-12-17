@@ -48,22 +48,35 @@ pub fn validar_assinatura(
         .map_err(|_| "Assinatura nao confere".to_owned())
 }
 
-pub fn montar_conteudo_assinado(
-    metodo: &str,
-    caminho: &str,
-    aplicativo: &str,
-    versao: &str,
-    identificador_chave: &str,
-    data: &str,
-    nonce: &str,
-    token: &str,
-    corpo: &[u8],
-) -> Vec<u8> {
+pub struct PartesAssinatura<'a> {
+    pub metodo: &'a str,
+    pub caminho: &'a str,
+    pub aplicativo: &'a str,
+    pub versao: &'a str,
+    pub identificador_chave: &'a str,
+    pub data: &'a str,
+    pub nonce: &'a str,
+    pub token: &'a str,
+}
+
+pub fn montar_conteudo_assinado(partes: PartesAssinatura<'_>, corpo: &[u8]) -> Vec<u8> {
     let resumo_corpo = Sha256::digest(corpo);
-    let resumo_token = Sha256::digest(token.as_bytes());
+    let resumo_token = Sha256::digest(partes.token.as_bytes());
     let resumo_corpo_texto = hex::encode(resumo_corpo);
     let resumo_token_texto = hex::encode(resumo_token);
-    format!("{metodo}\n{caminho}\n{aplicativo}\n{versao}\n{identificador_chave}\n{data}\n{nonce}\n{resumo_token_texto}\n{resumo_corpo_texto}").into_bytes()
+    format!(
+        "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+        partes.metodo,
+        partes.caminho,
+        partes.aplicativo,
+        partes.versao,
+        partes.identificador_chave,
+        partes.data,
+        partes.nonce,
+        resumo_token_texto,
+        resumo_corpo_texto
+    )
+    .into_bytes()
 }
 
 pub fn data_dentro_da_validade(data: i64, agora: i64, tolerancia: u64) -> bool {
