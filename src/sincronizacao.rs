@@ -150,7 +150,7 @@ impl ServicoSincronizacao {
 
     pub async fn inscrever(&self, aplicativo: &str, recursos: Vec<String>) -> Result<usize, String> {
         if recursos.len() > 50 {
-            return Err("Informe no maximo 50 recursos para sincronizacao".to_owned());
+            return Err("entrada:Informe no maximo 50 recursos para sincronizacao".to_owned());
         }
         for recurso in &recursos {
             validar_nome(recurso, "recurso")?;
@@ -185,21 +185,21 @@ impl ServicoSincronizacao {
         validar_nome(&novo.recurso, "recurso")?;
         validar_nome(&novo.recurso_id, "identificador do recurso")?;
         if !matches!(novo.operacao.as_str(), "criado" | "atualizado" | "removido") {
-            return Err("A operacao precisa ser criado, atualizado ou removido".to_owned());
+            return Err("entrada:A operacao precisa ser criado, atualizado ou removido".to_owned());
         }
         if novo.versao == 0 {
-            return Err("A versao do recurso precisa ser maior que zero".to_owned());
+            return Err("entrada:A versao do recurso precisa ser maior que zero".to_owned());
         }
         if novo.dados.is_null() || serde_json::to_vec(&novo.dados).map_or(true, |bytes| bytes.len() > TAMANHO_MAXIMO_DADOS) {
-            return Err("Os dados do delta sao invalidos ou ultrapassam 24 KiB".to_owned());
+            return Err("entrada:Os dados do delta sao invalidos ou ultrapassam 24 KiB".to_owned());
         }
         if novo.chave_idempotencia.trim().is_empty() || novo.chave_idempotencia.len() > 128 {
-            return Err("A chave de idempotencia precisa ter entre 1 e 128 caracteres".to_owned());
+            return Err("entrada:A chave de idempotencia precisa ter entre 1 e 128 caracteres".to_owned());
         }
         if let Some(destino) = &novo.destinatario
             && (destino.trim().is_empty() || destino == origem)
         {
-            return Err("O destinatario informado e invalido".to_owned());
+            return Err("entrada:O destinatario informado e invalido".to_owned());
         }
 
         if let Some(existente) = self
@@ -272,7 +272,7 @@ impl ServicoSincronizacao {
                     .await
                     .map_err(|consulta| format!("Falha ao recuperar delta repetido: {consulta}"))?;
                 let Some(existente) = existente else {
-                    return Err("A chave de idempotencia ja foi utilizada".to_owned());
+                    return Err("entrada:A chave de idempotencia ja foi utilizada".to_owned());
                 };
                 Ok(ResultadoPublicacaoDelta {
                     id_delta: existente.id.to_hex(),
@@ -338,13 +338,13 @@ fn validar_nome(valor: &str, campo: &str) -> Result<(), String> {
             .bytes()
             .all(|caractere| caractere.is_ascii_alphanumeric() || caractere == b'.' || caractere == b'_' || caractere == b'-')
     {
-        return Err(format!("O campo {campo} possui formato invalido"));
+        return Err(format!("entrada:O campo {campo} possui formato invalido"));
     }
     Ok(())
 }
 
 fn validar_cursor(valor: &str) -> Result<ObjectId, String> {
-    ObjectId::parse_str(valor).map_err(|_| "O cursor informado possui formato invalido".to_owned())
+    ObjectId::parse_str(valor).map_err(|_| "entrada:O cursor informado possui formato invalido".to_owned())
 }
 
 #[cfg(test)]
