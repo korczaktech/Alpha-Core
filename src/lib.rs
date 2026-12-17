@@ -1,6 +1,7 @@
 pub mod configuracao;
 pub mod eventos;
 pub mod gateway;
+pub mod identidades;
 pub mod limites;
 pub mod modelos;
 pub mod seguranca;
