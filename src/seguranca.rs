@@ -128,14 +128,16 @@ mod testes {
         let chave = SigningKey::from_bytes(&[7_u8; 32]);
         let configuracao = configuracao_com_chave(&chave);
         let conteudo = montar_conteudo_assinado(
-            "POST",
-            "/api/v1/gateway/verificar",
-            "acta",
-            "1.0.0",
-            "instalacao-1",
-            "100",
-            "nonce-1",
-            "token-teste",
+            PartesAssinatura {
+                metodo: "POST",
+                caminho: "/api/v1/gateway/verificar",
+                aplicativo: "acta",
+                versao: "1.0.0",
+                identificador_chave: "instalacao-1",
+                data: "100",
+                nonce: "nonce-1",
+                token: "token-teste",
+            },
             b"{}",
         );
         let assinatura = chave.sign(&conteudo);
@@ -207,8 +209,18 @@ mod testes {
 
     #[test]
     fn conteudo_assinado_muda_com_o_corpo() {
-        let primeiro = montar_conteudo_assinado("POST", "/rota", "acta", "1.0.0", "instalacao-1", "100", "nonce", "token", b"um");
-        let segundo = montar_conteudo_assinado("POST", "/rota", "acta", "1.0.0", "instalacao-1", "100", "nonce", "token", b"dois");
+        let partes = PartesAssinatura {
+            metodo: "POST",
+            caminho: "/rota",
+            aplicativo: "acta",
+            versao: "1.0.0",
+            identificador_chave: "instalacao-1",
+            data: "100",
+            nonce: "nonce",
+            token: "token",
+        };
+        let primeiro = montar_conteudo_assinado(partes, b"um");
+        let segundo = montar_conteudo_assinado(partes, b"dois");
 
         assert_ne!(primeiro, segundo);
     }
