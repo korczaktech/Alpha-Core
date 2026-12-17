@@ -180,6 +180,14 @@ pub async fn validar_requisicao(
         }
     };
 
+    if dados_token.identificador_chave != identificador_chave {
+        return resposta_erro(
+            StatusCode::FORBIDDEN,
+            "chave_nao_corresponde",
+            "A chave de assinatura nao pertence a identidade autenticada",
+        );
+    }
+
     let data_texto = match ler_cabecalho(&partes.headers, "x-data-assinatura") {
         Some(valor) => valor,
         None => {
