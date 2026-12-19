@@ -2,7 +2,7 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use axum::extract::{Extension, Path, State};
-use axum::http::{HeaderName, Method, StatusCode, header::AUTHORIZATION};
+use axum::http::{HeaderMap, HeaderName, Method, StatusCode, header::AUTHORIZATION};
 use axum::middleware;
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -15,11 +15,12 @@ use crate::configuracao::Configuracao;
 use crate::eventos::{EventoRecebido, LimiteConsulta, NovaInscricao, NovoEvento, ResultadoOperacao, ResultadoPublicacao, ServicoEventos};
 use crate::gateway::{EstadoAplicacao, validar_requisicao};
 use crate::identidades::{NovaChavePublica, RevogacaoChave, RevogacaoToken, ServicoIdentidades};
-use crate::modelos::{IdentidadeAutenticada, RespostaErro, RespostaGateway, RespostaSaude};
+use crate::modelos::{DadosToken, IdentidadeAutenticada, RespostaErro, RespostaGateway, RespostaSaude};
 use crate::sincronizacao::{ConsultaDeltas, NovaInscricaoSincronizacao, NovoDelta, ResultadoConsultaDeltas, ResultadoPublicacaoDelta, ServicoSincronizacao};
 use crate::telemetria::{RegistroAuditoriaAgregada, ResumoTelemetria, SaudePrivada, ServicoTelemetria};
 use crate::{NOME_SERVICO, VERSAO_SERVICO};
 use mongodb::options::ClientOptions;
+use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
 
 pub async fn executar() -> Result<(), String> {
     let configuracao = Configuracao::carregar()?;
@@ -132,6 +133,7 @@ fn construir_aplicacao_com_servicos(
             HeaderName::from_static("x-nonce"),
             HeaderName::from_static("x-versao-assinatura"),
             HeaderName::from_static("x-assinatura"),
+            HeaderName::from_static("x-token-recuperacao"),
         ])
         .expose_headers([
             HeaderName::from_static("x-assinatura-servidor"),
@@ -142,6 +144,7 @@ fn construir_aplicacao_com_servicos(
         .max_age(std::time::Duration::from_secs(600));
 
     Router::new()
+        .route("/api/v1/identidades/recuperar-fundador", post(recuperar_acesso_fundador))
         .route("/saude", get(consultar_saude))
         .route("/api/v1/identidades/chave-servidor", get(consultar_chave_publica_servidor))
         .route("/api/v1/identidades/criptografia", get(consultar_perfil_criptografico))
@@ -158,6 +161,117 @@ struct RespostaChavePublicaServidor {
     algoritmo: String,
     protocolo: u16,
     chave_publica: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct PedidoRecuperacaoFundador {
+    identificador_chave: String,
+    chave_publica: String,
+    sujeito_fundador: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct RespostaRecuperacaoFundador {
+    sujeito_fundador: String,
+    aplicativo: String,
+    versao_aplicativo: String,
+    identificador_chave: String,
+    jwt_administrativo: String,
+    expira_em_unix: u64,
+}
+
+async fn recuperar_acesso_fundador(
+    State(estado): State<EstadoAplicacao>,
+    headers: HeaderMap,
+    Json(pedido): Json<PedidoRecuperacaoFundador>,
+) -> Result<Json<RespostaRecuperacaoFundador>, (StatusCode, Json<RespostaErro>)> {
+    let segredo_configurado = std::env::var("ALPHA_CORE_RECOVERY_TOKEN").map_err(|_| {
+        resposta_evento(StatusCode::SERVICE_UNAVAILABLE, "recuperacao_desabilitada", "A recuperacao independente nao foi configurada")
+    })?;
+    if segredo_configurado.as_bytes().len() < 32 {
+        return Err(resposta_evento(StatusCode::SERVICE_UNAVAILABLE, "recuperacao_desabilitada", "A credencial de recuperacao configurada e invalida"));
+    }
+    let segredo_recebido = headers.get("x-token-recuperacao").and_then(|v| v.to_str().ok()).unwrap_or_default();
+    if !comparar_segredos(&segredo_recebido, &segredo_configurado) {
+        return Err(resposta_evento(StatusCode::UNAUTHORIZED, "credencial_recuperacao_invalida", "A credencial de recuperacao nao foi aceita"));
+    }
+
+    let sujeito = match pedido.sujeito_fundador {
+        Some(sujeito) if estado.configuracao.sujeitos_fundadores.contains(&sujeito) => sujeito,
+        Some(_) => return Err(resposta_evento(StatusCode::FORBIDDEN, "fundador_nao_autorizado", "O sujeito informado nao consta na configuracao de fundadores")),
+        None if estado.configuracao.sujeitos_fundadores.len() == 1 => estado.configuracao.sujeitos_fundadores.iter().next().cloned().unwrap_or_default(),
+        None => return Err(resposta_evento(StatusCode::BAD_REQUEST, "sujeito_obrigatorio", "Informe o sujeito fundador quando houver mais de um fundador configurado")),
+    };
+
+    let aplicativo = estado.configuracao.aplicativo_administrativo.clone();
+    let versao = estado.configuracao.versoes_aplicativos.get(&aplicativo)
+        .and_then(|versoes| versoes.first()).cloned()
+        .ok_or_else(|| resposta_evento(StatusCode::SERVICE_UNAVAILABLE, "aplicativo_sem_versao", "O aplicativo administrativo nao possui versao permitida"))?;
+    let agora = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| resposta_evento(StatusCode::INTERNAL_SERVER_ERROR, "relogio_indisponivel", "Nao foi possivel obter o horario do servidor"))?
+        .as_secs();
+    let expiracao = agora.saturating_add(3600);
+    let jti = uuid::Uuid::new_v4().to_string();
+    let claims = DadosToken {
+        sujeito: sujeito.clone(),
+        aplicativo: aplicativo.clone(),
+        identificador_chave: pedido.identificador_chave.clone(),
+        permissoes: vec![
+            "gateway:acessar".to_owned(),
+            "telemetria:ler".to_owned(),
+            "governanca:ler".to_owned(),
+            "identidade:gerenciar".to_owned(),
+        ],
+        expira_em: expiracao,
+        emissor: estado.configuracao.emissor_token.clone(),
+        audiencia: estado.configuracao.audiencia_token.clone(),
+        plano: Some("fundador".to_owned()),
+        identificador_token: Some(jti),
+    };
+    let jwt = encode(
+        &Header::new(Algorithm::HS256),
+        &claims,
+        &EncodingKey::from_secret(&estado.configuracao.segredo_token),
+    ).map_err(|_| resposta_evento(StatusCode::INTERNAL_SERVER_ERROR, "falha_emissao_token", "Nao foi possivel emitir o novo token"))?;
+
+    let servico = obter_identidades(&estado)?;
+    servico.recuperar_chave_fundador(
+        &estado.configuracao,
+        &segredo_configurado,
+        &sujeito,
+        crate::identidades::NovaChavePublica {
+            aplicativo: aplicativo.clone(),
+            identificador: pedido.identificador_chave.clone(),
+            chave_publica: pedido.chave_publica,
+        },
+    ).await.map_err(erro_identidade)?;
+
+    match servico.registrar_sessao(&jwt, &claims).await {
+        Ok(true) => {}
+        _ => return Err(resposta_evento(StatusCode::SERVICE_UNAVAILABLE, "sessao_nao_registrada", "A chave foi rotacionada, mas o registro da sessao falhou; gere uma nova credencial de recuperacao antes de tentar novamente")),
+    }
+
+    Ok(Json(RespostaRecuperacaoFundador {
+        sujeito_fundador: sujeito,
+        aplicativo,
+        versao_aplicativo: versao,
+        identificador_chave: pedido.identificador_chave,
+        jwt_administrativo: jwt,
+        expira_em_unix: expiracao,
+    }))
+}
+
+fn comparar_segredos(recebido: &str, esperado: &str) -> bool {
+    if recebido.is_empty() || esperado.len() < 32 {
+        return false;
+    }
+    let recebido = sha2::Sha256::digest(recebido.as_bytes());
+    let esperado = sha2::Sha256::digest(esperado.as_bytes());
+    let mut diferenca = 0_u8;
+    for indice in 0..32 {
+        diferenca |= recebido[indice] ^ esperado[indice];
+    }
+    diferenca == 0
 }
 
 async fn consultar_perfil_criptografico(State(estado): State<EstadoAplicacao>) -> Json<crate::criptografia::PerfilCriptografico> {
