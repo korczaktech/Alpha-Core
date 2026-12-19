@@ -321,7 +321,11 @@ async fn registrar_chave_identidade(
 ) -> Result<Json<ResultadoOperacao>, (StatusCode, Json<RespostaErro>)> {
     validar_acesso_fundador_com_permissao(&estado, &identidade, "identidade:gerenciar")?;
     let servico = obter_identidades(&estado)?;
+    let alvo = format!("{}:{}", pedido.aplicativo, pedido.identificador);
     servico.registrar_chave(&estado.configuracao, pedido).await.map_err(erro_identidade)?;
+    if let Err(erro) = servico.registrar_auditoria("chave_registrada", &identidade.sujeito, &alvo).await {
+        tracing::error!(erro = %erro, "Falha ao auditar registro de chave");
+    }
     Ok(Json(ResultadoOperacao { concluido: true }))
 }
 
@@ -332,7 +336,13 @@ async fn revogar_chave_identidade(
 ) -> Result<Json<ResultadoOperacao>, (StatusCode, Json<RespostaErro>)> {
     validar_acesso_fundador_com_permissao(&estado, &identidade, "identidade:gerenciar")?;
     let servico = obter_identidades(&estado)?;
+    let alvo = format!("{}:{}", pedido.aplicativo, pedido.identificador);
     let concluido = servico.revogar_chave(pedido).await.map_err(erro_identidade)?;
+    if concluido {
+        if let Err(erro) = servico.registrar_auditoria("chave_revogada", &identidade.sujeito, &alvo).await {
+            tracing::error!(erro = %erro, "Falha ao auditar revogacao de chave");
+        }
+    }
     if !concluido {
         return Err(resposta_evento(
             StatusCode::NOT_FOUND,
@@ -365,7 +375,11 @@ async fn revogar_token_identidade(
 ) -> Result<Json<ResultadoOperacao>, (StatusCode, Json<RespostaErro>)> {
     validar_acesso_fundador_com_permissao(&estado, &identidade, "identidade:gerenciar")?;
     let servico = obter_identidades(&estado)?;
+    let alvo = pedido.identificador_token.clone();
     servico.revogar_token(pedido).await.map_err(erro_identidade)?;
+    if let Err(erro) = servico.registrar_auditoria("token_revogado", &identidade.sujeito, &alvo).await {
+        tracing::error!(erro = %erro, "Falha ao auditar revogacao de token");
+    }
     Ok(Json(ResultadoOperacao { concluido: true }))
 }
 
