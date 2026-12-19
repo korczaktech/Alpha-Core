@@ -17,6 +17,7 @@ pub struct ServicoIdentidades {
     nonces: Collection<DocumentoNonce>,
     sessoes: Collection<DocumentoSessao>,
     auditoria: Collection<DocumentoAuditoriaIdentidade>,
+    recuperacoes: Collection<DocumentoRecuperacao>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -37,6 +38,13 @@ struct DocumentoNonce {
     #[serde(rename = "_id")]
     id: String,
     expira_em_data: DateTime,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct DocumentoRecuperacao {
+    #[serde(rename = "_id")]
+    hash_credencial: String,
+    usada_em: DateTime,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -109,6 +117,7 @@ impl ServicoIdentidades {
         let nonces = banco.collection::<DocumentoNonce>("identidades_nonces");
         let sessoes = banco.collection::<DocumentoSessao>("identidades_sessoes");
         let auditoria = banco.collection::<DocumentoAuditoriaIdentidade>("identidades_auditoria");
+        let recuperacoes = banco.collection::<DocumentoRecuperacao>("identidades_recuperacoes");
 
         let indice_chaves = IndexModel::builder()
             .keys(doc! { "aplicativo": 1, "identificador": 1 })
@@ -161,7 +170,7 @@ impl ServicoIdentidades {
             .await
             .map_err(|erro| format!("Falha ao preparar expiracao de sessoes: {erro}"))?;
 
-        let servico = Self { chaves, revogacoes, nonces, sessoes, auditoria };
+        let servico = Self { chaves, revogacoes, nonces, sessoes, auditoria, recuperacoes };
         servico.carregar_chaves_iniciais(configuracao).await?;
         Ok(servico)
     }
@@ -311,6 +320,67 @@ impl ServicoIdentidades {
             Err(erro) if erro.to_string().contains("E11000") => Ok(false),
             Err(_) => Err("Falha ao registrar nonce distribuido".to_owned()),
         }
+    }
+
+    pub async fn recuperar_chave_fundador(
+        &self,
+        configuracao: &Configuracao,
+        credencial: &str,
+        sujeito: &str,
+        nova: NovaChavePublica,
+    ) -> Result<(), String> {
+        if nova.aplicativo != configuracao.aplicativo_administrativo {
+            return Err("entrada:Recuperacao permitida somente para o aplicativo administrativo".to_owned());
+        }
+        if !configuracao.sujeitos_fundadores.contains(sujeito) {
+            return Err("entrada:O sujeito nao consta na lista de fundadores autorizados".to_owned());
+        }
+        validar_identificador(&nova.aplicativo, "aplicativo")?;
+        validar_identificador(&nova.identificador, "identificador")?;
+        let bytes = STANDARD.decode(&nova.chave_publica)
+            .map_err(|_| "entrada:A chave publica precisa estar em Base64".to_owned())?;
+        let bytes: [u8; 32] = bytes.try_into()
+            .map_err(|_| "entrada:A chave publica Ed25519 precisa ter 32 bytes".to_owned())?;
+        VerifyingKey::from_bytes(&bytes)
+            .map_err(|_| "entrada:A chave publica Ed25519 e invalida".to_owned())?;
+
+        let hash_credencial = hex::encode(Sha256::digest(credencial.as_bytes()));
+        self.recuperacoes.insert_one(DocumentoRecuperacao {
+            hash_credencial,
+            usada_em: DateTime::now(),
+        }).await.map_err(|erro| {
+            if erro.to_string().contains("E11000") {
+                "entrada:Esta credencial de recuperacao ja foi utilizada".to_owned()
+            } else {
+                "Falha ao registrar uso da credencial de recuperacao".to_owned()
+            }
+        })?;
+
+        let documento = DocumentoChave {
+            id: format!("{}:{}", nova.aplicativo, nova.identificador),
+            aplicativo: nova.aplicativo.clone(),
+            identificador: nova.identificador.clone(),
+            chave_publica: STANDARD.encode(bytes),
+            estado: "ativa".to_owned(),
+            criada_em: DateTime::now(),
+            revogada_em: None,
+            motivo_revogacao: None,
+        };
+        self.chaves.insert_one(documento).await
+            .map_err(|_| "Falha ao registrar nova chave de recuperacao".to_owned())?;
+
+        self.chaves.update_many(
+            doc! { "aplicativo": &nova.aplicativo, "identificador": { "$ne": &nova.identificador }, "estado": "ativa" },
+            doc! { "$set": { "estado": "revogada", "revogada_em": DateTime::now(), "motivo_revogacao": "recuperacao_de_fundador" } },
+        ).await.map_err(|_| "Falha ao revogar chaves anteriores".to_owned())?;
+
+        self.sessoes.update_many(
+            doc! { "aplicativo": &nova.aplicativo, "estado": "ativa" },
+            doc! { "$set": { "estado": "revogada" } },
+        ).await.map_err(|_| "Falha ao revogar sessoes anteriores".to_owned())?;
+
+        self.registrar_auditoria("recuperacao_fundador", sujeito, &format!("{}:{}", nova.aplicativo, nova.identificador)).await?;
+        Ok(())
     }
 
     pub async fn registrar_auditoria(&self, acao: &str, ator: &str, alvo: &str) -> Result<(), String> {
