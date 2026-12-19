@@ -197,11 +197,14 @@ async fn recuperar_acesso_fundador(
         return Err(resposta_evento(StatusCode::UNAUTHORIZED, "credencial_recuperacao_invalida", "A credencial de recuperacao nao foi aceita"));
     }
 
+    let servico = obter_identidades(&estado)?;
+    let fundadores = servico.listar_fundadores_ativos(&estado.configuracao.aplicativo_administrativo).await
+        .map_err(erro_identidade)?;
     let sujeito = match pedido.sujeito_fundador {
-        Some(sujeito) if estado.configuracao.sujeitos_fundadores.contains(&sujeito) => sujeito,
-        Some(_) => return Err(resposta_evento(StatusCode::FORBIDDEN, "fundador_nao_autorizado", "O sujeito informado nao consta na configuracao de fundadores")),
-        None if estado.configuracao.sujeitos_fundadores.len() == 1 => estado.configuracao.sujeitos_fundadores.iter().next().cloned().unwrap_or_default(),
-        None => return Err(resposta_evento(StatusCode::BAD_REQUEST, "sujeito_obrigatorio", "Informe o sujeito fundador quando houver mais de um fundador configurado")),
+        Some(sujeito) if fundadores.contains(&sujeito) => sujeito,
+        Some(_) => return Err(resposta_evento(StatusCode::FORBIDDEN, "fundador_nao_autorizado", "O sujeito informado nao consta no registro de fundadores do MongoDB")),
+        None if fundadores.len() == 1 => fundadores[0].clone(),
+        None => return Err(resposta_evento(StatusCode::BAD_REQUEST, "sujeito_obrigatorio", "Informe o sujeito fundador quando houver mais de um fundador registrado")),
     };
 
     let aplicativo = estado.configuracao.aplicativo_administrativo.clone();
@@ -235,7 +238,6 @@ async fn recuperar_acesso_fundador(
         &EncodingKey::from_secret(&estado.configuracao.segredo_token),
     ).map_err(|_| resposta_evento(StatusCode::INTERNAL_SERVER_ERROR, "falha_emissao_token", "Nao foi possivel emitir o novo token"))?;
 
-    let servico = obter_identidades(&estado)?;
     servico.recuperar_chave_fundador(
         &estado.configuracao,
         &segredo_configurado,
@@ -435,6 +437,7 @@ async fn registrar_chave_identidade(
     Json(pedido): Json<NovaChavePublica>,
 ) -> Result<Json<ResultadoOperacao>, (StatusCode, Json<RespostaErro>)> {
     validar_acesso_fundador_com_permissao(&estado, &identidade, "identidade:gerenciar")?;
+    confirmar_fundador_no_mongodb(&estado, &identidade).await?;
     let servico = obter_identidades(&estado)?;
     let alvo = format!("{}:{}", pedido.aplicativo, pedido.identificador);
     servico.registrar_chave(&estado.configuracao, pedido).await.map_err(erro_identidade)?;
@@ -450,6 +453,7 @@ async fn revogar_chave_identidade(
     Json(pedido): Json<RevogacaoChave>,
 ) -> Result<Json<ResultadoOperacao>, (StatusCode, Json<RespostaErro>)> {
     validar_acesso_fundador_com_permissao(&estado, &identidade, "identidade:gerenciar")?;
+    confirmar_fundador_no_mongodb(&estado, &identidade).await?;
     let servico = obter_identidades(&estado)?;
     let alvo = format!("{}:{}", pedido.aplicativo, pedido.identificador);
     let concluido = servico.revogar_chave(pedido).await.map_err(erro_identidade)?;
@@ -479,6 +483,7 @@ async fn consultar_chaves_identidade(
     Json(pedido): Json<ConsultaChavesIdentidade>,
 ) -> Result<Json<Vec<crate::identidades::ChavePublicaRegistrada>>, (StatusCode, Json<RespostaErro>)> {
     validar_acesso_fundador_com_permissao(&estado, &identidade, "identidade:gerenciar")?;
+    confirmar_fundador_no_mongodb(&estado, &identidade).await?;
     let servico = obter_identidades(&estado)?;
     servico.consultar_chaves(&pedido.aplicativo).await.map(Json).map_err(erro_identidade)
 }
@@ -489,6 +494,7 @@ async fn revogar_token_identidade(
     Json(pedido): Json<RevogacaoToken>,
 ) -> Result<Json<ResultadoOperacao>, (StatusCode, Json<RespostaErro>)> {
     validar_acesso_fundador_com_permissao(&estado, &identidade, "identidade:gerenciar")?;
+    confirmar_fundador_no_mongodb(&estado, &identidade).await?;
     let servico = obter_identidades(&estado)?;
     let alvo = pedido.identificador_token.clone();
     servico.revogar_token(pedido).await.map_err(erro_identidade)?;
@@ -525,6 +531,7 @@ async fn consultar_telemetria(
     Json(consulta): Json<ConsultaTelemetria>,
 ) -> Result<Json<Vec<ResumoTelemetria>>, (StatusCode, Json<RespostaErro>)> {
     validar_acesso_fundador(&estado, &identidade)?;
+    confirmar_fundador_no_mongodb(&estado, &identidade).await?;
     let servico = obter_telemetria(&estado)?;
     servico
         .consultar_resumos(consulta.limite.unwrap_or(60))
@@ -539,6 +546,7 @@ async fn consultar_saude_privada(
     Json(_consulta): Json<ConsultaTelemetria>,
 ) -> Result<Json<SaudePrivada>, (StatusCode, Json<RespostaErro>)> {
     validar_acesso_fundador(&estado, &identidade)?;
+    confirmar_fundador_no_mongodb(&estado, &identidade).await?;
     let servico = obter_telemetria(&estado)?;
     servico
         .consultar_saude(VERSAO_SERVICO, estado.configuracao.versoes_aplicativos.keys().cloned().collect())
@@ -553,6 +561,7 @@ async fn consultar_auditoria(
     Json(consulta): Json<ConsultaTelemetria>,
 ) -> Result<Json<Vec<RegistroAuditoriaAgregada>>, (StatusCode, Json<RespostaErro>)> {
     validar_acesso_fundador(&estado, &identidade)?;
+    confirmar_fundador_no_mongodb(&estado, &identidade).await?;
     let servico = obter_telemetria(&estado)?;
     servico
         .consultar_auditoria(consulta.limite.unwrap_or(60))
@@ -579,7 +588,8 @@ fn validar_acesso_fundador_com_permissoes(
     permissoes: &[&str],
 ) -> Result<(), (StatusCode, Json<RespostaErro>)> {
     let aplicativo_autorizado = identidade.aplicativo == estado.configuracao.aplicativo_administrativo;
-    let sujeito_autorizado = estado.configuracao.sujeitos_fundadores.contains(&identidade.sujeito);
+    let sujeito_autorizado = estado.configuracao.sujeitos_fundadores.is_empty()
+        || estado.configuracao.sujeitos_fundadores.contains(&identidade.sujeito);
     let permissao_autorizada = identidade
         .permissoes
         .iter()
@@ -592,6 +602,26 @@ fn validar_acesso_fundador_com_permissoes(
             "acesso_privado_negado",
             "A operacao e restrita ao aplicativo administrativo e a identidades fundadoras com permissao especifica",
         ))
+    }
+}
+
+async fn confirmar_fundador_no_mongodb(
+    estado: &EstadoAplicacao,
+    identidade: &IdentidadeAutenticada,
+) -> Result<(), (StatusCode, Json<RespostaErro>)> {
+    let servico = obter_identidades(estado)?;
+    match servico.fundador_autorizado(&identidade.sujeito, &identidade.aplicativo).await {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(resposta_evento(
+            StatusCode::FORBIDDEN,
+            "fundador_nao_autorizado",
+            "A identidade nao consta como fundadora ativa no MongoDB",
+        )),
+        Err(_) => Err(resposta_evento(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "cofre_indisponivel",
+            "Nao foi possivel validar o registro de fundador no MongoDB",
+        )),
     }
 }
 
