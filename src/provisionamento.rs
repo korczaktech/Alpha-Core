@@ -22,6 +22,30 @@ struct PacoteProvisionamento<'a> {
     expira_em_unix: u64,
 }
 
+#[derive(Serialize)]
+struct PacoteChaveRecuperacao {
+    aplicativo: &'static str,
+    identificador_chave: String,
+    chave_publica_ed25519_base64: String,
+    semente_privada_ed25519_base64: String,
+}
+
+pub fn gerar_chave_recuperacao() -> Result<(), String> {
+    let mut semente = [0_u8; 32];
+    semente[..16].copy_from_slice(Uuid::new_v4().as_bytes());
+    semente[16..].copy_from_slice(Uuid::new_v4().as_bytes());
+    let chave = SigningKey::from_bytes(&semente);
+    let pacote = PacoteChaveRecuperacao {
+        aplicativo: APLICATIVO,
+        identificador_chave: format!("admin-web-{}", Uuid::new_v4().simple()),
+        chave_publica_ed25519_base64: STANDARD.encode(chave.verifying_key().to_bytes()),
+        semente_privada_ed25519_base64: STANDARD.encode(semente),
+    };
+    println!("{}", serde_json::to_string_pretty(&pacote).map_err(|erro| erro.to_string())?);
+    eprintln!("ATENCAO: a semente privada e exibida uma unica vez. Guarde-a fora do repositorio e nunca a envie por chat.");
+    Ok(())
+}
+
 pub fn provisionar_fundador(versao: &str) -> Result<(), String> {
     let versao = versao.trim();
     if versao.is_empty() || versao.len() > 64 || !versao.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b'+')) {
