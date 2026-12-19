@@ -16,6 +16,7 @@ pub struct ServicoIdentidades {
     revogacoes: Collection<DocumentoRevogacao>,
     nonces: Collection<DocumentoNonce>,
     sessoes: Collection<DocumentoSessao>,
+    auditoria: Collection<DocumentoAuditoriaIdentidade>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -36,6 +37,16 @@ struct DocumentoNonce {
     #[serde(rename = "_id")]
     id: String,
     expira_em_data: DateTime,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct DocumentoAuditoriaIdentidade {
+    #[serde(rename = "_id")]
+    id: String,
+    acao: String,
+    ator: String,
+    alvo: String,
+    criada_em: DateTime,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -97,6 +108,7 @@ impl ServicoIdentidades {
         let revogacoes = banco.collection::<DocumentoRevogacao>("identidades_tokens_revogados");
         let nonces = banco.collection::<DocumentoNonce>("identidades_nonces");
         let sessoes = banco.collection::<DocumentoSessao>("identidades_sessoes");
+        let auditoria = banco.collection::<DocumentoAuditoriaIdentidade>("identidades_auditoria");
 
         let indice_chaves = IndexModel::builder()
             .keys(doc! { "aplicativo": 1, "identificador": 1 })
@@ -149,7 +161,7 @@ impl ServicoIdentidades {
             .await
             .map_err(|erro| format!("Falha ao preparar expiracao de sessoes: {erro}"))?;
 
-        let servico = Self { chaves, revogacoes, nonces, sessoes };
+        let servico = Self { chaves, revogacoes, nonces, sessoes, auditoria };
         servico.carregar_chaves_iniciais(configuracao).await?;
         Ok(servico)
     }
@@ -299,6 +311,22 @@ impl ServicoIdentidades {
             Err(erro) if erro.to_string().contains("E11000") => Ok(false),
             Err(_) => Err("Falha ao registrar nonce distribuido".to_owned()),
         }
+    }
+
+    pub async fn registrar_auditoria(&self, acao: &str, ator: &str, alvo: &str) -> Result<(), String> {
+        if acao.is_empty() || acao.len() > 80 || ator.is_empty() || ator.len() > 128 || alvo.is_empty() || alvo.len() > 256 {
+            return Err("entrada:Dados de auditoria invalidos".to_owned());
+        }
+        let documento = DocumentoAuditoriaIdentidade {
+            id: uuid::Uuid::new_v4().to_string(),
+            acao: acao.to_owned(),
+            ator: ator.to_owned(),
+            alvo: alvo.to_owned(),
+            criada_em: DateTime::now(),
+        };
+        self.auditoria.insert_one(documento).await
+            .map_err(|_| "Falha ao registrar auditoria de identidade".to_owned())?;
+        Ok(())
     }
 
     pub async fn registrar_sessao(&self, token: &str, dados: &crate::modelos::DadosToken) -> Result<bool, String> {
