@@ -10,8 +10,6 @@ use uuid::Uuid;
 use crate::modelos::DadosToken;
 
 const APLICATIVO: &str = "alpha-admin";
-const IDENTIFICADOR_CHAVE: &str = "admin-web-01";
-
 #[derive(Serialize)]
 struct PacoteProvisionamento<'a> {
     sujeito_fundador: &'a str,
@@ -41,6 +39,7 @@ pub fn provisionar_fundador(versao: &str) -> Result<(), String> {
     semente[..16].copy_from_slice(Uuid::new_v4().as_bytes());
     semente[16..].copy_from_slice(Uuid::new_v4().as_bytes());
     let chave = SigningKey::from_bytes(&semente);
+    let identificador_chave = format!("admin-web-{}", Uuid::new_v4().simple());
     let sujeito = format!("fundador-{}", Uuid::new_v4());
     let agora = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|e| e.to_string())?.as_secs();
     let expiracao = agora.saturating_add(3600);
@@ -48,7 +47,7 @@ pub fn provisionar_fundador(versao: &str) -> Result<(), String> {
     let claims = DadosToken {
         sujeito: sujeito.clone(),
         aplicativo: APLICATIVO.to_owned(),
-        identificador_chave: IDENTIFICADOR_CHAVE.to_owned(),
+        identificador_chave: identificador_chave.clone(),
         permissoes: vec![
             "gateway:acessar".to_owned(),
             "telemetria:ler".to_owned(),
@@ -69,14 +68,14 @@ pub fn provisionar_fundador(versao: &str) -> Result<(), String> {
 
     let chaves_publicas = serde_json::json!({
         "alpha-admin": {
-            "admin-web-01": STANDARD.encode(chave.verifying_key().to_bytes())
+            (identificador_chave.clone()): STANDARD.encode(chave.verifying_key().to_bytes())
         }
     });
     let pacote = PacoteProvisionamento {
         sujeito_fundador: &sujeito,
         aplicativo: APLICATIVO,
         versao_aplicativo: versao,
-        identificador_chave: IDENTIFICADOR_CHAVE,
+        identificador_chave: &identificador_chave,
         arquivo_chaves_publicas: chaves_publicas,
         semente_privada_ed25519_base64: STANDARD.encode(semente),
         jwt_administrativo: token,
