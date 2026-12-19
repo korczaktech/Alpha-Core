@@ -18,6 +18,7 @@ pub struct ServicoIdentidades {
     sessoes: Collection<DocumentoSessao>,
     auditoria: Collection<DocumentoAuditoriaIdentidade>,
     recuperacoes: Collection<DocumentoRecuperacao>,
+    fundadores: Collection<DocumentoFundador>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -38,6 +39,16 @@ struct DocumentoNonce {
     #[serde(rename = "_id")]
     id: String,
     expira_em_data: DateTime,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct DocumentoFundador {
+    #[serde(rename = "_id")]
+    sujeito: String,
+    aplicativo: String,
+    permissoes: Vec<String>,
+    estado: String,
+    criado_em: DateTime,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -118,6 +129,7 @@ impl ServicoIdentidades {
         let sessoes = banco.collection::<DocumentoSessao>("identidades_sessoes");
         let auditoria = banco.collection::<DocumentoAuditoriaIdentidade>("identidades_auditoria");
         let recuperacoes = banco.collection::<DocumentoRecuperacao>("identidades_recuperacoes");
+        let fundadores = banco.collection::<DocumentoFundador>("identidades_fundadores");
 
         let indice_chaves = IndexModel::builder()
             .keys(doc! { "aplicativo": 1, "identificador": 1 })
@@ -170,9 +182,52 @@ impl ServicoIdentidades {
             .await
             .map_err(|erro| format!("Falha ao preparar expiracao de sessoes: {erro}"))?;
 
-        let servico = Self { chaves, revogacoes, nonces, sessoes, auditoria, recuperacoes };
+        let servico = Self { chaves, revogacoes, nonces, sessoes, auditoria, recuperacoes, fundadores };
         servico.carregar_chaves_iniciais(configuracao).await?;
+        servico.carregar_fundadores_iniciais(configuracao).await?;
         Ok(servico)
+    }
+
+    async fn carregar_fundadores_iniciais(&self, configuracao: &Configuracao) -> Result<(), String> {
+        for sujeito in &configuracao.sujeitos_fundadores {
+            let existente = self.fundadores.find_one(doc! { "_id": sujeito }).await
+                .map_err(|_| "Falha ao consultar registro de fundador".to_owned())?;
+            if existente.is_none() {
+                let documento = DocumentoFundador {
+                    sujeito: sujeito.clone(),
+                    aplicativo: configuracao.aplicativo_administrativo.clone(),
+                    permissoes: vec!["telemetria:ler".to_owned(), "governanca:ler".to_owned(), "identidade:gerenciar".to_owned()],
+                    estado: "ativo".to_owned(),
+                    criado_em: DateTime::now(),
+                };
+                match self.fundadores.insert_one(documento).await {
+                    Ok(_) => {}
+                    Err(erro) if erro.to_string().contains("E11000") => {}
+                    Err(_) => return Err("Falha ao persistir registro inicial de fundador".to_owned()),
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub async fn fundador_autorizado(&self, sujeito: &str, aplicativo: &str) -> Result<bool, String> {
+        let registro = self.fundadores.find_one(doc! {
+            "_id": sujeito,
+            "aplicativo": aplicativo,
+            "estado": "ativo"
+        }).await.map_err(|_| "Falha ao consultar registro de fundador".to_owned())?;
+        Ok(registro.is_some())
+    }
+
+    pub async fn listar_fundadores_ativos(&self, aplicativo: &str) -> Result<Vec<String>, String> {
+        let mut cursor = self.fundadores.find(doc! { "aplicativo": aplicativo, "estado": "ativo" }).await
+            .map_err(|_| "Falha ao listar fundadores".to_owned())?;
+        let mut sujeitos = Vec::new();
+        while let Some(registro) = cursor.try_next().await.map_err(|_| "Falha ao ler fundadores".to_owned())? {
+            sujeitos.push(registro.sujeito);
+        }
+        sujeitos.sort();
+        Ok(sujeitos)
     }
 
     async fn carregar_chaves_iniciais(&self, configuracao: &Configuracao) -> Result<(), String> {
@@ -332,8 +387,8 @@ impl ServicoIdentidades {
         if nova.aplicativo != configuracao.aplicativo_administrativo {
             return Err("entrada:Recuperacao permitida somente para o aplicativo administrativo".to_owned());
         }
-        if !configuracao.sujeitos_fundadores.contains(sujeito) {
-            return Err("entrada:O sujeito nao consta na lista de fundadores autorizados".to_owned());
+        if !self.fundador_autorizado(sujeito, &nova.aplicativo).await? {
+            return Err("entrada:O sujeito nao consta no registro de fundadores ativos".to_owned());
         }
         validar_identificador(&nova.aplicativo, "aplicativo")?;
         validar_identificador(&nova.identificador, "identificador")?;
