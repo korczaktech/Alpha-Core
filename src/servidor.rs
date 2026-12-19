@@ -21,6 +21,7 @@ use crate::telemetria::{RegistroAuditoriaAgregada, ResumoTelemetria, SaudePrivad
 use crate::{NOME_SERVICO, VERSAO_SERVICO};
 use mongodb::options::ClientOptions;
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
+use sha2::Digest;
 
 pub async fn executar() -> Result<(), String> {
     let configuracao = Configuracao::carregar()?;
