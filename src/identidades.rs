@@ -15,6 +15,7 @@ pub struct ServicoIdentidades {
     chaves: Collection<DocumentoChave>,
     revogacoes: Collection<DocumentoRevogacao>,
     nonces: Collection<DocumentoNonce>,
+    sessoes: Collection<DocumentoSessao>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -34,6 +35,19 @@ struct DocumentoChave {
 struct DocumentoNonce {
     #[serde(rename = "_id")]
     id: String,
+    expira_em_data: DateTime,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct DocumentoSessao {
+    #[serde(rename = "_id")]
+    hash_jwt: String,
+    jti: Option<String>,
+    sujeito: String,
+    aplicativo: String,
+    identificador_chave: String,
+    estado: String,
+    criada_em: DateTime,
     expira_em_data: DateTime,
 }
 
@@ -82,6 +96,7 @@ impl ServicoIdentidades {
         let chaves = banco.collection::<DocumentoChave>("identidades_chaves");
         let revogacoes = banco.collection::<DocumentoRevogacao>("identidades_tokens_revogados");
         let nonces = banco.collection::<DocumentoNonce>("identidades_nonces");
+        let sessoes = banco.collection::<DocumentoSessao>("identidades_sessoes");
 
         let indice_chaves = IndexModel::builder()
             .keys(doc! { "aplicativo": 1, "identificador": 1 })
@@ -120,7 +135,21 @@ impl ServicoIdentidades {
             .await
             .map_err(|erro| format!("Falha ao preparar expiracao de tokens revogados: {erro}"))?;
 
-        let servico = Self { chaves, revogacoes, nonces };
+        let indice_sessoes_ttl = IndexModel::builder()
+            .keys(doc! { "expira_em_data": 1 })
+            .options(
+                IndexOptions::builder()
+                    .name("identidade_sessao_ttl".to_owned())
+                    .expire_after(std::time::Duration::ZERO)
+                    .build(),
+            )
+            .build();
+        sessoes
+            .create_index(indice_sessoes_ttl)
+            .await
+            .map_err(|erro| format!("Falha ao preparar expiracao de sessoes: {erro}"))?;
+
+        let servico = Self { chaves, revogacoes, nonces, sessoes };
         servico.carregar_chaves_iniciais(configuracao).await?;
         Ok(servico)
     }
@@ -272,6 +301,39 @@ impl ServicoIdentidades {
         }
     }
 
+    pub async fn registrar_sessao(&self, token: &str, dados: &crate::modelos::DadosToken) -> Result<bool, String> {
+        let hash_jwt = hex::encode(Sha256::digest(token.as_bytes()));
+        let agora = DateTime::now();
+        let expira_em = i64::try_from(dados.expira_em).unwrap_or(i64::MAX);
+        if expira_em <= agora.timestamp_millis() / 1000 {
+            return Ok(false);
+        }
+        let documento = DocumentoSessao {
+            hash_jwt: hash_jwt.clone(),
+            jti: dados.identificador_token.clone(),
+            sujeito: dados.sujeito.clone(),
+            aplicativo: dados.aplicativo.clone(),
+            identificador_chave: dados.identificador_chave.clone(),
+            estado: "ativa".to_owned(),
+            criada_em: agora,
+            expira_em_data: DateTime::from_millis(expira_em.saturating_mul(1000)),
+        };
+        match self.sessoes.insert_one(documento).await {
+            Ok(_) => Ok(true),
+            Err(erro) if erro.to_string().contains("E11000") => {
+                let existente = self.sessoes.find_one(doc! { "_id": &hash_jwt }).await
+                    .map_err(|_| "Falha ao consultar sessao de identidade".to_owned())?;
+                Ok(existente.is_some_and(|sessao| {
+                    sessao.estado == "ativa"
+                        && sessao.sujeito == dados.sujeito
+                        && sessao.aplicativo == dados.aplicativo
+                        && sessao.identificador_chave == dados.identificador_chave
+                }))
+            }
+            Err(_) => Err("Falha ao registrar sessao de identidade".to_owned()),
+        }
+    }
+
     pub async fn revogar_token(&self, revogacao: RevogacaoToken) -> Result<(), String> {
         validar_identificador(&revogacao.identificador_token, "identificador_token")?;
         if revogacao.identificador_token.len() < 16 {
@@ -286,10 +348,15 @@ impl ServicoIdentidades {
             revogada_em: DateTime::now(),
         };
         match self.revogacoes.insert_one(documento).await {
-            Ok(_) => Ok(()),
-            Err(erro) if erro.to_string().contains("E11000") => Ok(()),
-            Err(_) => Err("Falha ao registrar revogacao de token".to_owned()),
+            Ok(_) => {}
+            Err(erro) if erro.to_string().contains("E11000") => {}
+            Err(_) => return Err("Falha ao registrar revogacao de token".to_owned()),
         }
+        self.sessoes.update_many(
+            doc! { "jti": &revogacao.identificador_token, "estado": "ativa" },
+            doc! { "$set": { "estado": "revogada" } },
+        ).await.map_err(|_| "Falha ao revogar sessoes vinculadas ao token".to_owned())?;
+        Ok(())
     }
 
     pub async fn token_revogado(&self, identificador: &str) -> Result<bool, String> {
