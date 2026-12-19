@@ -50,6 +50,7 @@ pub fn provisionar_fundador(versao: &str) -> Result<(), String> {
         aplicativo: APLICATIVO.to_owned(),
         identificador_chave: IDENTIFICADOR_CHAVE.to_owned(),
         permissoes: vec![
+            "gateway:acessar".to_owned(),
             "telemetria:ler".to_owned(),
             "governanca:ler".to_owned(),
             "identidade:gerenciar".to_owned(),
