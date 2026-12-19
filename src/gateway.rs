@@ -453,6 +453,18 @@ async fn validar_requisicao_interna(State(estado): State<EstadoAplicacao>, requi
         return resposta_erro(StatusCode::CONFLICT, "requisicao_repetida", "Esta requisicao ja foi recebida anteriormente");
     }
 
+    if let Some(identidades) = &estado.identidades {
+        match identidades.registrar_sessao(&token, &dados_token).await {
+            Ok(true) => {}
+            Ok(false) => return resposta_erro(StatusCode::UNAUTHORIZED, "sessao_revogada", "A sessao do token foi revogada ou expirou"),
+            Err(_) => return resposta_erro(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "cofre_indisponivel",
+                "Nao foi possivel registrar a sessao de identidade",
+            ),
+        }
+    }
+
     if !estado
         .limitador
         .permitir(format!("conta:{}", dados_token.sujeito), estado.configuracao.limite_por_conta, janela)
