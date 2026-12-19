@@ -342,7 +342,7 @@ impl ServicoIdentidades {
         let agora = DateTime::now().timestamp_millis() / 1000;
         let expira_em = agora.saturating_add(31_536_000);
         let documento = DocumentoRevogacao {
-            jti: revogacao.identificador_token,
+            jti: revogacao.identificador_token.clone(),
             expira_em,
             expira_em_data: DateTime::from_millis(expira_em.saturating_mul(1000)),
             revogada_em: DateTime::now(),
