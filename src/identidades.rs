@@ -135,10 +135,15 @@ impl ServicoIdentidades {
                     .await
                     .map_err(|erro| format!("Falha ao consultar chave inicial: {erro}"))?;
                 if let Some(existente) = existente {
+                    // MongoDB is the source of truth for registered signing keys.
+                    // A stale deployment secret must never prevent the API from starting,
+                    // nor silently overwrite a key already persisted in the identity vault.
                     if existente.chave_publica != publica {
-                        return Err(format!(
-                            "A chave {identificador} de {aplicativo} diverge do registro persistido; execute uma rotacao explicita"
-                        ));
+                        tracing::warn!(
+                            aplicativo = %aplicativo,
+                            identificador = %identificador,
+                            "Chave configurada diverge do cofre MongoDB; mantendo a chave persistida. Use o fluxo autenticado de recuperacao/rotacao."
+                        );
                     }
                     continue;
                 }
