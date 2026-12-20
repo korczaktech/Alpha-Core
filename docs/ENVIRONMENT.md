@@ -4,11 +4,11 @@
 
 | Variável | Obrigatória | Uso |
 |---|---|---|
-| CHAVE_TOKEN | Sim | Segredo de validação dos JWT, mínimo 32 bytes |
+| CHAVE_TOKEN | Não | Legado de migração; o segredo JWT passa a ser persistido em `configuracao_sistema` no MongoDB |
 | MONGODB_URI | Sim | URI TLS do cluster MongoDB Atlas |
 | MONGODB_BANCO | Não | Banco utilizado pelo núcleo; padrão alpha_core |
-| VERSOES_APLICATIVOS | Sim | Lista JSON de versões permitidas por aplicativo |
-| CHAVES_PUBLICAS_APLICATIVOS | Sim | Chaves públicas Ed25519 por aplicativo e instalação |
+| VERSOES_APLICATIVOS | Não | Legado de migração; versões passam a ser lidas de `configuracao_sistema` no MongoDB |
+| CHAVES_PUBLICAS_APLICATIVOS | Não | Legado de migração; chaves públicas passam a ser mantidas no cofre MongoDB |
 | BIND_ADDR | Não | Endereço de escuta, padrão 0.0.0.0:10000 |
 | LOG_LEVEL | Não | Nível dos registros, padrão info |
 | EMISSOR_TOKEN | Não | Emissor esperado nos JWT |
@@ -22,9 +22,9 @@
 | TOLERANCIA_ASSINATURA_SEGUNDOS | Não | Janela de validade da assinatura; padrão 300 |
 | ACEITAR_ASSINATURA_LEGADA | Não | Padrão true durante migração; false bloqueia clientes sem versão de assinatura 1 |
 | IDENTIFICADOR_CHAVE_SERVIDOR | Não | Identificador público da chave do servidor; padrão alpha-core-01 |
-| CHAVE_PRIVADA_SERVIDOR | Para assinar respostas | Semente Ed25519 de 32 bytes em Base64; manter somente no Render |
+| CHAVE_PRIVADA_SERVIDOR | Não | Não utilizada; a semente privada Ed25519 do servidor permanece desativada para não ser persistida em texto claro |
 | APLICATIVO_ADMINISTRATIVO | Não | Identificador do aplicativo fundador; padrão alpha-admin |
-| SUJEITOS_FUNDADORES | Não | Lista JSON de sujeitos autorizados; padrão [] (acesso fechado) |
+| SUJEITOS_FUNDADORES | Não | Legado de migração; fundadores e permissões são mantidos em `identidades_fundadores` no MongoDB |
 | INTERVALO_TELEMETRIA_SEGUNDOS | Não | Intervalo de agregação em lote; padrão 60, mínimo 10 |
 | RETENCAO_TELEMETRIA_DIAS | Não | Retenção TTL dos resumos; padrão 90, máximo 3650 |
 
