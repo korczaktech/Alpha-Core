@@ -544,11 +544,7 @@ impl ServicoTelemetria {
         Ok(resultados)
     }
 
-    pub async fn consultar_saude(
-        &self,
-        versao: &str,
-        aplicativos_configurados: &HashMap<String, Vec<String>>,
-    ) -> Result<SaudePrivada, String> {
+    pub async fn consultar_saude(&self, versao: &str, aplicativos_configurados: &HashMap<String, Vec<String>>) -> Result<SaudePrivada, String> {
         let consultado_em = agora();
         let mongodb_ok = self.cliente.database("admin").run_command(doc! { "ping": 1 }).await.is_ok();
         let (mut aplicativos, heartbeat_ok) = match self.consultar_aplicativos().await {

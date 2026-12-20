@@ -482,9 +482,7 @@ async fn revogar_chave_identidade(
     let servico = obter_identidades(&estado)?;
     let alvo = format!("{}:{}", pedido.aplicativo, pedido.identificador);
     let concluido = servico.revogar_chave(pedido).await.map_err(erro_identidade)?;
-    if concluido
-        && let Err(erro) = servico.registrar_auditoria("chave_revogada", &identidade.sujeito, &alvo).await
-    {
+    if concluido && let Err(erro) = servico.registrar_auditoria("chave_revogada", &identidade.sujeito, &alvo).await {
         tracing::error!(erro = %erro, "Falha ao auditar revogacao de chave");
     }
     if !concluido {
