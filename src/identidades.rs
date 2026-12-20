@@ -512,6 +512,16 @@ impl ServicoIdentidades {
         }
     }
 
+    pub async fn sessao_ativa(&self, token: &str) -> Result<bool, String> {
+        let hash_jwt = hex::encode(Sha256::digest(token.as_bytes()));
+        let sessao = self.sessoes.find_one(doc! {
+            "_id": hash_jwt,
+            "estado": "ativa",
+            "expira_em_data": { "$gt": DateTime::now() }
+        }).await.map_err(|_| "Falha ao consultar sessao administrativa no MongoDB".to_owned())?;
+        Ok(sessao.is_some())
+    }
+
     pub async fn revogar_token(&self, revogacao: RevogacaoToken) -> Result<(), String> {
         validar_identificador(&revogacao.identificador_token, "identificador_token")?;
         if revogacao.identificador_token.len() < 16 {
