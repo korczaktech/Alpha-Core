@@ -19,7 +19,7 @@ use tracing_subscriber::EnvFilter;
 use crate::configuracao::Configuracao;
 use crate::eventos::{EventoRecebido, LimiteConsulta, NovaInscricao, NovoEvento, ResultadoOperacao, ResultadoPublicacao, ServicoEventos};
 use crate::gateway::{EstadoAplicacao, ler_cabecalho, validar_requisicao, versao_permitida};
-use crate::identidades::{NovaChavePublica, RevogacaoChave, RevogacaoToken, ServicoIdentidades, validar_identificador};
+use crate::identidades::{NovaChavePublica, ResumoIdentidadesGovernanca, RevogacaoChave, RevogacaoToken, ServicoIdentidades, validar_identificador};
 use crate::modelos::{DadosToken, IdentidadeAutenticada, RespostaErro, RespostaGateway, RespostaSaude};
 use crate::seguranca::{PartesAssinatura, data_dentro_da_validade, montar_conteudo_assinado, validade_nonce};
 use crate::sincronizacao::{ConsultaDeltas, NovaInscricaoSincronizacao, NovoDelta, ResultadoConsultaDeltas, ResultadoPublicacaoDelta, ServicoSincronizacao};
@@ -120,6 +120,7 @@ fn construir_aplicacao_com_servicos(
         .route("/api/v1/privado/telemetria/resumo", post(consultar_telemetria))
         .route("/api/v1/privado/telemetria/saude", post(consultar_saude_privada))
         .route("/api/v1/privado/telemetria/auditoria", post(consultar_auditoria))
+        .route("/api/v1/privado/governanca/configuracao", post(consultar_governanca))
         .route("/api/v1/privado/identidades/chaves/registrar", post(registrar_chave_identidade))
         .route("/api/v1/privado/identidades/chaves/revogar", post(revogar_chave_identidade))
         .route("/api/v1/privado/identidades/chaves/consultar", post(consultar_chaves_identidade))
@@ -199,6 +200,42 @@ struct RespostaLoginFundador {
     identificador_chave: String,
     jwt_administrativo: String,
     expira_em_unix: u64,
+}
+
+#[derive(Debug, Serialize)]
+struct AplicativoVersaoGovernanca {
+    aplicativo: String,
+    versoes: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct RespostaGovernanca {
+    servico: String,
+    versao: String,
+    banco_dados: String,
+    aplicativo_administrativo: String,
+    emissor_token: String,
+    audiencia_token: String,
+    identificador_chave_servidor: String,
+    origens_permitidas: Vec<String>,
+    aplicativos: Vec<AplicativoVersaoGovernanca>,
+    limite_por_ip: u32,
+    limite_por_conta: u32,
+    janela_limite_segundos: u64,
+    tamanho_maximo_corpo: usize,
+    tolerancia_assinatura_segundos: u64,
+    aceitar_assinatura_legada: bool,
+    confiar_ip_encaminhado: bool,
+    intervalo_telemetria_segundos: u64,
+    retencao_telemetria_dias: u64,
+    algoritmo_jwt: &'static str,
+    algoritmo_assinatura: &'static str,
+    algoritmo_hash: &'static str,
+    armazenamento_segredo_jwt: &'static str,
+    armazenamento_sessoes: &'static str,
+    armazenamento_nonces: &'static str,
+    pqc: &'static str,
+    identidades: ResumoIdentidadesGovernanca,
 }
 
 async fn proteger_rotas_identidade(State(estado): State<EstadoAplicacao>, requisicao: Request<Body>, proxima: Next) -> Response {
@@ -903,6 +940,72 @@ async fn consultar_auditoria(
         .map(Json)
         .map_err(erro_telemetria)
 }
+
+async fn consultar_governanca(
+    State(estado): State<EstadoAplicacao>,
+    Extension(identidade): Extension<IdentidadeAutenticada>,
+) -> Result<Json<RespostaGovernanca>, (StatusCode, Json<RespostaErro>)> {
+    validar_acesso_fundador_com_permissao(&estado, &identidade, "governanca:ler")?;
+    confirmar_fundador_no_mongodb(&estado, &identidade).await?;
+
+    let identidades = obter_identidades(&estado)?
+        .resumo_governanca()
+        .await
+        .map_err(erro_identidade)?;
+
+    let mut aplicativos: Vec<AplicativoVersaoGovernanca> = estado
+        .configuracao
+        .versoes_aplicativos
+        .iter()
+        .map(|(aplicativo, versoes)| {
+            let mut versoes = versoes.clone();
+            versoes.sort();
+            AplicativoVersaoGovernanca {
+                aplicativo: aplicativo.clone(),
+                versoes,
+            }
+        })
+        .collect();
+    aplicativos.sort_by(|a, b| a.aplicativo.cmp(&b.aplicativo));
+
+    let mut origens_permitidas: Vec<String> = estado
+        .configuracao
+        .origens_permitidas
+        .iter()
+        .map(|origem| origem.to_str().unwrap_or_default().to_owned())
+        .collect();
+    origens_permitidas.sort();
+
+    Ok(Json(RespostaGovernanca {
+        servico: NOME_SERVICO.to_owned(),
+        versao: VERSAO_SERVICO.to_owned(),
+        banco_dados: estado.configuracao.mongodb_banco.clone(),
+        aplicativo_administrativo: estado.configuracao.aplicativo_administrativo.clone(),
+        emissor_token: estado.configuracao.emissor_token.clone(),
+        audiencia_token: estado.configuracao.audiencia_token.clone(),
+        identificador_chave_servidor: estado.configuracao.identificador_chave_servidor.clone(),
+        origens_permitidas,
+        aplicativos,
+        limite_por_ip: estado.configuracao.limite_por_ip,
+        limite_por_conta: estado.configuracao.limite_por_conta,
+        janela_limite_segundos: estado.configuracao.janela_limite_segundos,
+        tamanho_maximo_corpo: estado.configuracao.tamanho_maximo_corpo,
+        tolerancia_assinatura_segundos: estado.configuracao.tolerancia_assinatura_segundos,
+        aceitar_assinatura_legada: estado.configuracao.aceitar_assinatura_legada,
+        confiar_ip_encaminhado: estado.configuracao.confiar_ip_encaminhado,
+        intervalo_telemetria_segundos: estado.configuracao.intervalo_telemetria_segundos,
+        retencao_telemetria_dias: estado.configuracao.retencao_telemetria_dias,
+        algoritmo_jwt: "HS256",
+        algoritmo_assinatura: "Ed25519 V1",
+        algoritmo_hash: "SHA-256",
+        armazenamento_segredo_jwt: "ChaCha20-Poly1305 cifrado no MongoDB",
+        armazenamento_sessoes: "SHA-256 do JWT, jti, expiracao e estado no MongoDB",
+        armazenamento_nonces: "MongoDB com indice TTL",
+        pqc: "ML-DSA-65 nao ativo",
+        identidades,
+    }))
+}
+
 
 fn validar_acesso_fundador(estado: &EstadoAplicacao, identidade: &IdentidadeAutenticada) -> Result<(), (StatusCode, Json<RespostaErro>)> {
     validar_acesso_fundador_com_permissoes(estado, identidade, &["telemetria:ler", "governanca:ler"])
