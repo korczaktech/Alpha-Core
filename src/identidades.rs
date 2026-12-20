@@ -301,10 +301,7 @@ impl ServicoIdentidades {
                                 )
                                 .await
                                 .map_err(|_| "Falha ao vincular chave administrativa ao fundador".to_owned())?;
-                            if let Err(erro) = self
-                                .registrar_auditoria("chave_vinculada_fundador", &sujeito, &existente.id)
-                                .await
-                            {
+                            if let Err(erro) = self.registrar_auditoria("chave_vinculada_fundador", &sujeito, &existente.id).await {
                                 tracing::error!(erro = %erro, "Falha ao auditar vinculo de chave administrativa");
                             }
                         }
