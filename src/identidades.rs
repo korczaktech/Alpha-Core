@@ -128,6 +128,17 @@ pub struct RevogacaoToken {
     pub identificador_token: String,
 }
 
+#[derive(Clone, Debug, Serialize)]
+pub struct ResumoIdentidadesGovernanca {
+    pub fundadores_ativos: u64,
+    pub chaves_ativas: u64,
+    pub sessoes_ativas: u64,
+    pub recuperacoes_disponiveis: u64,
+    pub tokens_revogados: u64,
+    pub nonces_ativos: u64,
+    pub registros_auditoria: u64,
+}
+
 impl ServicoIdentidades {
     pub async fn conectar(cliente: &Client, configuracao: &Configuracao) -> Result<Self, String> {
         let banco = cliente.database(&configuracao.mongodb_banco);
@@ -279,6 +290,56 @@ impl ServicoIdentidades {
         sujeitos.sort();
         Ok(sujeitos)
     }
+
+    pub async fn resumo_governanca(&self) -> Result<ResumoIdentidadesGovernanca, String> {
+        let agora = DateTime::now();
+        let fundadores_ativos = self
+            .fundadores
+            .count_documents(doc! { "estado": "ativo" })
+            .await
+            .map_err(|_| "Falha ao contar fundadores ativos".to_owned())?;
+        let chaves_ativas = self
+            .chaves
+            .count_documents(doc! { "estado": "ativa" })
+            .await
+            .map_err(|_| "Falha ao contar chaves ativas".to_owned())?;
+        let sessoes_ativas = self
+            .sessoes
+            .count_documents(doc! { "estado": "ativa", "expira_em_data": { "$gt": agora.clone() } })
+            .await
+            .map_err(|_| "Falha ao contar sessoes ativas".to_owned())?;
+        let recuperacoes_disponiveis = self
+            .recuperacoes
+            .count_documents(doc! { "estado": "disponivel", "expira_em_data": { "$gt": agora.clone() } })
+            .await
+            .map_err(|_| "Falha ao contar credenciais de recuperacao".to_owned())?;
+        let tokens_revogados = self
+            .revogacoes
+            .count_documents(doc! { "expira_em_data": { "$gt": agora.clone() } })
+            .await
+            .map_err(|_| "Falha ao contar tokens revogados".to_owned())?;
+        let nonces_ativos = self
+            .nonces
+            .count_documents(doc! { "expira_em_data": { "$gt": agora } })
+            .await
+            .map_err(|_| "Falha ao contar nonces ativos".to_owned())?;
+        let registros_auditoria = self
+            .auditoria
+            .count_documents(doc! {})
+            .await
+            .map_err(|_| "Falha ao contar registros de auditoria".to_owned())?;
+
+        Ok(ResumoIdentidadesGovernanca {
+            fundadores_ativos,
+            chaves_ativas,
+            sessoes_ativas,
+            recuperacoes_disponiveis,
+            tokens_revogados,
+            nonces_ativos,
+            registros_auditoria,
+        })
+    }
+
 
     async fn carregar_chaves_iniciais(&self, configuracao: &Configuracao) -> Result<(), String> {
         for (aplicativo, chaves) in &configuracao.chaves_aplicativos {
