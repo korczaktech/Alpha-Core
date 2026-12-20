@@ -292,7 +292,6 @@ impl ServicoIdentidades {
     }
 
     pub async fn resumo_governanca(&self) -> Result<ResumoIdentidadesGovernanca, String> {
-        let agora = DateTime::now();
         let fundadores_ativos = self
             .fundadores
             .count_documents(doc! { "estado": "ativo" })
@@ -305,22 +304,22 @@ impl ServicoIdentidades {
             .map_err(|_| "Falha ao contar chaves ativas".to_owned())?;
         let sessoes_ativas = self
             .sessoes
-            .count_documents(doc! { "estado": "ativa", "expira_em_data": { "$gt": agora.clone() } })
+            .count_documents(doc! { "estado": "ativa", "expira_em_data": { "$gt": DateTime::now() } })
             .await
             .map_err(|_| "Falha ao contar sessoes ativas".to_owned())?;
         let recuperacoes_disponiveis = self
             .recuperacoes
-            .count_documents(doc! { "estado": "disponivel", "expira_em_data": { "$gt": agora.clone() } })
+            .count_documents(doc! { "estado": "disponivel", "expira_em_data": { "$gt": DateTime::now() } })
             .await
             .map_err(|_| "Falha ao contar credenciais de recuperacao".to_owned())?;
         let tokens_revogados = self
             .revogacoes
-            .count_documents(doc! { "expira_em_data": { "$gt": agora.clone() } })
+            .count_documents(doc! { "expira_em_data": { "$gt": DateTime::now() } })
             .await
             .map_err(|_| "Falha ao contar tokens revogados".to_owned())?;
         let nonces_ativos = self
             .nonces
-            .count_documents(doc! { "expira_em_data": { "$gt": agora } })
+            .count_documents(doc! { "expira_em_data": { "$gt": DateTime::now() } })
             .await
             .map_err(|_| "Falha ao contar nonces ativos".to_owned())?;
         let registros_auditoria = self
