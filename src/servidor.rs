@@ -963,7 +963,7 @@ async fn consultar_governanca(
             }
         })
         .collect();
-    aplicativos.sort_by(|a, b| a.aplicativo.cmp(&b.aplicativo));
+    aplicativos.sort_by_key(|aplicativo| aplicativo.aplicativo.clone());
 
     let mut origens_permitidas: Vec<String> = estado
         .configuracao
