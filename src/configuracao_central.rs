@@ -143,6 +143,7 @@ fn decodificar_chaves(origem: HashMap<String, HashMap<String, String>>) -> Resul
 
 async fn migrar_credencial_recuperacao_legada(cliente: &Client, banco: &str) -> Result<(), String> {
     let Ok(credencial) = std::env::var("ALPHA_CORE_RECOVERY_TOKEN") else { return Ok(()); };
+    if credencial.trim().is_empty() { return Ok(()); }
     if credencial.len() < 32 { return Err("A credencial de recuperacao legada possui tamanho invalido".to_owned()); }
     let hash = hex::encode(Sha256::digest(credencial.as_bytes()));
     let colecao = cliente.database(banco).collection::<mongodb::bson::Document>("identidades_recuperacoes");
