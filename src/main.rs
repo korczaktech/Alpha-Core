@@ -1,4 +1,4 @@
-use alpha_core::provisionamento::{gerar_chave_recuperacao, provisionar_fundador};
+use alpha_core::provisionamento::{gerar_chave_recuperacao, gerar_credencial_recuperacao};
 use alpha_core::servidor::executar;
 
 #[tokio::main(flavor = "current_thread")]
@@ -12,10 +12,9 @@ async fn main() {
         return;
     }
 
-    if argumentos.get(1).map(String::as_str) == Some("provisionar-fundador") {
-        let versao = argumentos.get(2).map(String::as_str).unwrap_or("1.0.0");
-        if let Err(erro) = provisionar_fundador(versao) {
-            eprintln!("Falha no provisionamento do fundador: {erro}");
+    if argumentos.get(1).map(String::as_str) == Some("gerar-credencial-recuperacao") {
+        if let Err(erro) = gerar_credencial_recuperacao().await {
+            eprintln!("Falha ao gerar credencial de recuperacao: {erro}");
             std::process::exit(1);
         }
         return;
