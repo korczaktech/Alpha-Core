@@ -31,11 +31,9 @@ Os aplicativos do K-HUB nao se comunicam diretamente entre si. O Alpha Core cent
 ## Configuracao
 
 1. Copie o arquivo de exemplo de ambiente para .env.
-2. Gere um segredo aleatorio com pelo menos 32 bytes para CHAVE_TOKEN.
-3. Cadastre as versoes permitidas em VERSOES_APLICATIVOS.
-4. Cadastre as chaves publicas Ed25519 em CHAVES_PUBLICAS_APLICATIVOS.
-5. Configure MONGODB_URI e MONGODB_BANCO.
-6. Configure as origens web autorizadas em ORIGENS_PERMITIDAS, se houver clientes de navegador.
+2. Configure MONGODB_URI e MONGODB_BANCO como bootstrap de conexao.
+3. Na primeira inicializacao, a configuracao de seguranca e migrada/criada em `configuracao_sistema` no MongoDB.
+4. Versoes, chaves publicas, fundadores, permissoes e origens passam a ser administrados no MongoDB.
 
 Os valores do arquivo de exemplo sao ilustrativos e precisam ser substituidos antes da inicializacao. Segredos nao devem ser enviados ao repositorio ou ao chat.
 
@@ -46,6 +44,8 @@ Os valores do arquivo de exemplo sao ilustrativos e precisam ser substituidos an
     cargo test --workspace --all-targets --all-features
     cargo build --release
     cargo run
+    cargo run --release -- gerar-chave-recuperacao
+    cargo run --release -- gerar-credencial-recuperacao
 
 ## Rotas
 
