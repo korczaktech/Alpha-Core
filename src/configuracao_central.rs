@@ -18,6 +18,7 @@ struct DocumentoConfiguracaoCentral {
     segredo_jwt_base64: String,
     emissor_token: String,
     audiencia_token: String,
+    confiar_ip_encaminhado: bool,
     versoes_aplicativos: HashMap<String, Vec<String>>,
     chaves_aplicativos: HashMap<String, HashMap<String, String>>,
     origens_permitidas: Vec<String>,
@@ -61,6 +62,7 @@ pub async fn carregar_ou_migrar(cliente: &Client, configuracao: &mut Configuraca
                 segredo_jwt_base64: STANDARD.encode(&segredo),
                 emissor_token: configuracao.emissor_token.clone(),
                 audiencia_token: configuracao.audiencia_token.clone(),
+                confiar_ip_encaminhado: configuracao.confiar_ip_encaminhado,
                 versoes_aplicativos,
                 chaves_aplicativos,
                 origens_permitidas: configuracao.origens_permitidas.iter().filter_map(|origem| origem.to_str().ok().map(str::to_owned)).collect(),
@@ -97,6 +99,7 @@ pub async fn carregar_ou_migrar(cliente: &Client, configuracao: &mut Configuraca
     configuracao.segredo_token = segredo;
     configuracao.emissor_token = documento.emissor_token;
     configuracao.audiencia_token = documento.audiencia_token;
+    configuracao.confiar_ip_encaminhado = documento.confiar_ip_encaminhado;
     configuracao.versoes_aplicativos = documento.versoes_aplicativos;
     configuracao.chaves_aplicativos = decodificar_chaves(documento.chaves_aplicativos)?;
     configuracao.origens_permitidas = documento.origens_permitidas.into_iter().map(|origem| {
