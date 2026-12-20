@@ -420,6 +420,8 @@ impl ServicoIdentidades {
         let existente = self.recuperacoes.find_one(doc! { "_id": &hash_credencial }).await
             .map_err(|_| "Falha ao consultar credencial de recuperacao no MongoDB".to_owned())?
             .ok_or_else(|| "entrada:Credencial de recuperacao invalida".to_owned())?;
+        let _id_hash = &existente.hash_credencial;
+        let _criada_em = existente.criada_em;
         if existente.estado != "disponivel"
             || existente.usada_em.is_some()
             || existente.expira_em_data.timestamp_millis() <= DateTime::now().timestamp_millis()
