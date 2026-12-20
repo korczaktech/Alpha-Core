@@ -599,11 +599,6 @@ async fn confirmar_fundador_no_mongodb(
             "permissao_nao_cadastrada",
             "As permissoes do token excedem as permissoes centrais do fundador no MongoDB",
         )),
-        Ok(false) => Err(resposta_evento(
-            StatusCode::FORBIDDEN,
-            "fundador_nao_autorizado",
-            "A identidade nao consta como fundadora ativa no MongoDB",
-        )),
         Err(_) => Err(resposta_evento(
             StatusCode::SERVICE_UNAVAILABLE,
             "cofre_indisponivel",
