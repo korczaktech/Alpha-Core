@@ -8,7 +8,7 @@ use chacha20poly1305::{
 };
 use ed25519_dalek::VerifyingKey;
 use http::HeaderValue;
-use mongodb::bson::{DateTime, doc};
+use mongodb::bson::doc;
 use mongodb::Client;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -145,7 +145,6 @@ pub async fn carregar_ou_migrar(cliente: &Client, configuracao: &mut Configuraca
     configuracao.identificador_chave_servidor = documento.identificador_chave_servidor;
     configuracao.chave_privada_servidor = None;
 
-    migrar_credencial_recuperacao_legada(cliente, &configuracao.mongodb_banco).await?;
     Ok(())
 }
 
@@ -200,18 +199,35 @@ fn decodificar_chaves(origem: HashMap<String, HashMap<String, String>>) -> Resul
     Ok(aplicativos)
 }
 
-async fn migrar_credencial_recuperacao_legada(cliente: &Client, banco: &str) -> Result<(), String> {
-    let Ok(credencial) = std::env::var("ALPHA_CORE_RECOVERY_TOKEN") else { return Ok(()); };
-    if credencial.trim().is_empty() { return Ok(()); }
-    if credencial.len() < 32 { return Err("A credencial de recuperacao legada possui tamanho invalido".to_owned()); }
-    let hash = hex::encode(Sha256::digest(credencial.as_bytes()));
-    let colecao = cliente.database(banco).collection::<mongodb::bson::Document>("identidades_recuperacoes");
-    let agora = DateTime::now();
-    let expiracao = DateTime::from_millis(agora.timestamp_millis().saturating_add(365 * 24 * 60 * 60 * 1000));
-    let documento = doc! { "_id": hash, "estado": "disponivel", "criada_em": agora, "expira_em_data": expiracao };
-    match colecao.insert_one(documento).await {
-        Ok(_) => Ok(()),
-        Err(erro) if erro.to_string().contains("E11000") => Ok(()),
-        Err(erro) => Err(format!("Falha ao migrar credencial de recuperacao para MongoDB: {erro}")),
+ 
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn cifra_e_decifra_segredo_jwt() {
+        let segredo = b"segredo-jwt-de-teste-com-tamanho-suficiente";
+        let uri = "mongodb+srv://usuario:senha@cluster.example.net/Alphacore";
+        let cifrado = cifrar_segredo(segredo, uri).unwrap();
+        assert_ne!(cifrado, STANDARD.encode(segredo));
+        assert_eq!(decifrar_segredo(&cifrado, uri).unwrap(), segredo);
+    }
+
+    #[test]
+    fn rejeita_segredo_jwt_cifrado_com_uri_diferente() {
+        let segredo = b"segredo-jwt-de-teste-com-tamanho-suficiente";
+        let uri = "mongodb+srv://usuario:senha@cluster-a.example.net";
+        let cifrado = cifrar_segredo(segredo, uri).unwrap();
+        assert!(decifrar_segredo(&cifrado, "mongodb+srv://usuario:outra-senha@cluster-a.example.net").is_err());
+    }
+
+    #[test]
+    fn rejeita_pacote_cifrado_adulterado() {
+        let segredo = b"segredo-jwt-de-teste-com-tamanho-suficiente";
+        let uri = "mongodb+srv://usuario:senha@cluster.example.net";
+        let mut pacote = STANDARD.decode(cifrar_segredo(segredo, uri).unwrap()).unwrap();
+        let ultimo = pacote.len() - 1;
+        pacote[ultimo] ^= 0x01;
+        assert!(decifrar_segredo(&STANDARD.encode(pacote), uri).is_err());
     }
 }
