@@ -340,7 +340,6 @@ impl ServicoIdentidades {
         })
     }
 
-
     async fn carregar_chaves_iniciais(&self, configuracao: &Configuracao) -> Result<(), String> {
         for (aplicativo, chaves) in &configuracao.chaves_aplicativos {
             for (identificador, chave) in chaves {
