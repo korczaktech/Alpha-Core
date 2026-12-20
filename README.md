@@ -69,7 +69,7 @@ Os valores do arquivo de exemplo sao ilustrativos e precisam ser substituidos an
 | POST | /api/v1/privado/identidades/chaves/revogar | Revoga chave publica (fundador) |
 | POST | /api/v1/privado/identidades/chaves/consultar | Consulta chaves (fundador) |
 | POST | /api/v1/privado/identidades/tokens/revogar | Revoga token por jti (fundador) |
-| GET | /api/v1/identidades/chave-servidor | Publica chave de verificacao do servidor |
+| POST | /api/v1/identidades/recuperar-fundador | Recupera acesso e rotaciona a chave do fundador usando credencial de uso único do MongoDB |\n| GET | /api/v1/identidades/chave-servidor | Publica chave de verificacao do servidor (desativada nesta versão) |
 | GET | /api/v1/identidades/criptografia | Informa perfil criptografico |
 
 ## Seguranca
@@ -81,10 +81,10 @@ Os valores do arquivo de exemplo sao ilustrativos e precisam ser substituidos an
 - Assinaturas antigas e nonces repetidos sao recusados.
 - O Cofre de Identidade persiste chaves por aplicativo, revogacoes JWT e nonces atomicos.
 - Eventos e confirmacoes sao isolados pelo sujeito autenticado.
-- As respostas protegidas podem ser assinadas pelo servidor com Ed25519; requer CHAVE_PRIVADA_SERVIDOR.
+- A assinatura Ed25519 das respostas do servidor está desativada nesta versão; sementes privadas de servidor não são armazenadas em texto claro no MongoDB.
 - O protocolo usa dominios de assinatura versionados; clientes novos enviam x-versao-assinatura: 1.
 - A compatibilidade legada fica habilitada durante a migracao e pode ser bloqueada com ACEITAR_ASSINATURA_LEGADA=false.
-- As respostas protegidas incluem versao, algoritmo, identificador de chave e assinatura quando CHAVE_PRIVADA_SERVIDOR estiver configurada.
+- O segredo JWT, as versões e as configurações de autenticação são carregados da coleção `configuracao_sistema` no MongoDB.
 - ML-DSA-65 esta apenas previsto, nao habilitado.
 - Limites independentes sao aplicados por IP e conta.
 - O corpo da requisicao possui tamanho maximo configuravel.
