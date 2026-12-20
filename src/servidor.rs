@@ -24,7 +24,7 @@ use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
 use sha2::Digest;
 
 pub async fn executar() -> Result<(), String> {
-    let configuracao = Configuracao::carregar()?;
+    let mut configuracao = Configuracao::carregar()?;
     let nivel_log = EnvFilter::try_new(&configuracao.nivel_log).unwrap_or_else(|_| EnvFilter::new("info"));
 
     tracing_subscriber::fmt().with_env_filter(nivel_log).with_target(false).compact().init();
@@ -39,6 +39,7 @@ pub async fn executar() -> Result<(), String> {
     opcoes_mongodb.server_selection_timeout = Some(Duration::from_secs(10));
     opcoes_mongodb.max_idle_time = Some(Duration::from_secs(60));
     let cliente = mongodb::Client::with_options(opcoes_mongodb).map_err(|erro| format!("Falha ao configurar cliente MongoDB: {erro}"))?;
+    crate::configuracao_central::carregar_ou_migrar(&cliente, &mut configuracao).await?;
     let eventos = ServicoEventos::conectar(&cliente, &configuracao.mongodb_banco).await?;
     let sincronizacao = ServicoSincronizacao::conectar(&cliente, &configuracao.mongodb_banco).await?;
     let identidades = ServicoIdentidades::conectar(&cliente, &configuracao).await?;
