@@ -2,50 +2,47 @@
 
 ## Bootstrap do serviço
 
-O Alpha Core usa o MongoDB como fonte central de configuração, identidade e autorização. As únicas variáveis de ambiente necessárias para localizar o banco são:
+O MongoDB é a fonte única das configurações operacionais, identidades, aplicativos, chaves públicas, permissões, sessões, revogações, auditoria e credenciais de recuperação.
 
 | Variável | Obrigatória | Uso |
 |---|---|---|
-| MONGODB_URI | Sim | URI TLS do MongoDB Atlas; segredo de bootstrap que permite ao processo conectar ao banco |
+| MONGODB_URI | Sim | URI TLS do MongoDB Atlas e credencial de bootstrap para conectar ao banco |
 | MONGODB_BANCO | Não | Banco utilizado pelo núcleo; padrão `Alphacore` |
 | BIND_ADDR | Não | Endereço HTTP de escuta; padrão `0.0.0.0:10000` |
 | LOG_LEVEL | Não | Nível de log do processo; padrão `info` |
 
-As demais configurações de autenticação e operação são carregadas da coleção `configuracao_sistema`. No primeiro início, o código migra os valores legados disponíveis no ambiente/arquivos para essa coleção. Se não houver segredo JWT legado, um segredo aleatório persistente é gerado e gravado no MongoDB.
+O processo não lê segredos JWT, versões, chaves, permissões, origens CORS, fundadores ou limites operacionais de variáveis de ambiente. Esses dados são carregados do documento `configuracao_sistema`, com identificador `principal`. Na primeira inicialização, um segredo JWT aleatório é gerado e persistido no MongoDB.
+
+O segredo JWT é cifrado com ChaCha20-Poly1305. A chave de cifragem é derivada da URI exata de conexão MongoDB. Portanto, uma rotação de `MONGODB_URI` exige re-cifrar o segredo enquanto a URI anterior ainda estiver disponível; não substitua a URI sem planejar essa migração.
 
 ## Configuração central no MongoDB
 
-A coleção `configuracao_sistema`, documento `_id: "principal"`, mantém:
-- segredo de assinatura e validação JWT;
-- emissor e audiência dos tokens;
-- versões autorizadas por aplicativo;
+A coleção `configuracao_sistema` mantém:
+- segredo JWT cifrado, emissor e audiência;
+- versões autorizadas por aplicativo e chaves públicas;
 - origens CORS;
 - limites e janelas de requisição;
 - tolerância e compatibilidade do protocolo de assinatura;
-- identificador do aplicativo administrativo;
+- identificador do aplicativo administrativo e sujeitos fundadores;
 - parâmetros de telemetria.
 
-As chaves públicas de instalações ficam em `identidades_chaves`. Os fundadores e suas permissões ficam em `identidades_fundadores`. Sessões, hashes de JWT, revogações, nonces, auditoria e credenciais de recuperação ficam nas respectivas coleções `identidades_*`.
+As coleções `identidades_*` mantêm chaves, fundadores, permissões, sessões, hashes de JWT, revogações, nonces, auditoria e credenciais de recuperação. Eventos, inscrições, deltas, heartbeats e métricas agregadas também são persistidos no MongoDB.
 
-As variáveis antigas `CHAVE_TOKEN`, `VERSOES_APLICATIVOS`, `CHAVES_PUBLICAS_APLICATIVOS`, `ORIGENS_PERMITIDAS`, `SUJEITOS_FUNDADORES`, `EMISSOR_TOKEN`, `AUDIENCIA_TOKEN` e os parâmetros operacionais são somente fontes de migração inicial. Depois de confirmar que `configuracao_sistema` foi criada e validada, elas podem ser removidas do Render.
+As variáveis antigas `CHAVE_TOKEN`, `ALPHA_CORE_RECOVERY_TOKEN`, `VERSOES_APLICATIVOS`, `CHAVES_PUBLICAS_APLICATIVOS`, `ORIGENS_PERMITIDAS` e `SUJEITOS_FUNDADORES` não são mais lidas pelo processo. Elas podem ser removidas do Render depois da confirmação de que o deploy que contém essa versão está ativo. A aplicação precisa somente de `MONGODB_URI` e, opcionalmente, `MONGODB_BANCO` como dados de bootstrap; `BIND_ADDR` e `LOG_LEVEL` são ajustes do processo HTTP.
 
-A credencial legada `ALPHA_CORE_RECOVERY_TOKEN`, se existir durante a migração, é armazenada somente como hash em `identidades_recuperacoes`. Depois de confirmar a migração, remova essa variável do Render. Novas credenciais são emitidas pelo comando local:
+## Recuperação do fundador
+
+Emita uma credencial de recuperação localmente:
 
     cargo run --release -- gerar-credencial-recuperacao
 
-O comando conecta ao mesmo MongoDB definido por `MONGODB_URI`, grava somente o hash, emite uma credencial de uso único e validade de 30 dias e mostra o valor bruto uma única vez. Guarde-o em um gerenciador seguro.
+O comando conecta ao MongoDB configurado, grava somente o hash da credencial, define validade de 30 dias e exibe o valor bruto uma única vez. Guarde-o em um gerenciador seguro. O valor bruto nunca deve ser enviado ao repositório, ao chat ou a logs.
 
-## Chaves de assinatura
-
-Cada instalação de aplicativo possui seu próprio par Ed25519. A chave privada fica no dispositivo e nunca é enviada ao servidor nem armazenada no MongoDB; somente a chave pública é registrada em `identidades_chaves`.
-
-Gere um par de recuperação com:
+Gere uma nova chave Ed25519 para o dispositivo administrativo:
 
     cargo run --release -- gerar-chave-recuperacao
 
-Guarde a semente privada fora do repositório. Envie apenas a chave pública ao endpoint de recuperação.
-
-A assinatura das respostas do servidor está desativada nesta versão. A semente privada Ed25519 do servidor não é persistida em texto claro no MongoDB nem lida de variável de ambiente.
+Guarde a semente privada fora do repositório. Envie somente a chave pública e a credencial de uso único ao endpoint `POST /api/v1/identidades/recuperar-fundador`. A recuperação registra a nova chave, revoga as chaves e sessões anteriores e emite um JWT vinculado a uma sessão persistida no MongoDB.
 
 ## Segurança e operação
 
@@ -53,6 +50,7 @@ A assinatura das respostas do servidor está desativada nesta versão. A semente
 - Não exponha `MONGODB_URI` ao frontend ou a aplicativos clientes.
 - Não registre JWTs, credenciais de recuperação, assinaturas completas ou chaves privadas em logs.
 - Use um usuário MongoDB com permissões mínimas sobre o banco `Alphacore`.
-- A URI real do MongoDB permanece apenas no ambiente de execução, pois é necessária para o bootstrap da conexão.
+- A assinatura Ed25519 privada permanece no dispositivo do aplicativo; o servidor recebe somente a chave pública.
+- A assinatura Ed25519 das respostas do servidor está desativada nesta versão.
 - O serviço usa `/saude` como rota de health check.
 - Não use `X-Forwarded-For` como fonte única de IP para decisões de segurança.
