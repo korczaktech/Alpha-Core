@@ -23,7 +23,8 @@ O navegador precisa suportar Web Crypto Ed25519 e IndexedDB com suporte a `Crypt
 
 ## Limites de observabilidade
 
-- Telemetria, saúde privada, auditoria e gestão de identidades usam endpoints administrativos existentes.\n- A página Governança consulta `POST /api/v1/privado/governanca/configuracao`, exibindo políticas não secretas, versões autorizadas, origens CORS e contagens agregadas do cofre MongoDB.
+- Telemetria, saúde privada, auditoria e gestão de identidades usam endpoints administrativos existentes.
+- A página Governança consulta `POST /api/v1/privado/governanca/configuracao`, exibindo políticas não secretas, versões autorizadas, origens CORS e contagens agregadas do cofre MongoDB.
 - Eventos e Delta Sync não possuem endpoint administrativo de leitura global. As páginas descrevem contratos e limites reais, sem inventar filas, entregas ou cursores.
 - Heartbeat representa o estado declarado pelo cliente e expira após 180 segundos.
 - ML-DSA-65 não está implementado nem habilitado.
