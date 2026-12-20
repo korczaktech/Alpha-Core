@@ -75,7 +75,7 @@ Os valores do arquivo de exemplo sao ilustrativos e precisam ser substituidos an
 
 ## Seguranca
 
-- Todas as rotas de aplicacao passam pelo Gateway.
+- Todas as rotas autenticadas de aplicativos passam pelo Gateway; health e descoberta criptografica sao publicas, enquanto a recuperacao do fundador exige credencial de uso unico do MongoDB.
 - O token precisa corresponder ao aplicativo informado e possuir permissao especifica.
 - A versao precisa estar explicitamente permitida.
 - A requisicao precisa ser assinada com chave privada Ed25519 correspondente a uma chave publica cadastrada.
@@ -84,7 +84,7 @@ Os valores do arquivo de exemplo sao ilustrativos e precisam ser substituidos an
 - Eventos e confirmacoes sao isolados pelo sujeito autenticado.
 - A assinatura Ed25519 das respostas do servidor está desativada nesta versão; sementes privadas de servidor não são armazenadas em texto claro no MongoDB.
 - O protocolo usa dominios de assinatura versionados; clientes novos enviam x-versao-assinatura: 1.
-- A compatibilidade legada fica habilitada durante a migracao e pode ser bloqueada com ACEITAR_ASSINATURA_LEGADA=false.
+- A compatibilidade legada e controlada pelo documento `configuracao_sistema` no MongoDB e pode ser desativada centralmente.
 - O segredo JWT, as versões e as configurações de autenticação são carregados da coleção `configuracao_sistema` no MongoDB.
 - ML-DSA-65 esta apenas previsto, nao habilitado.
 - Limites independentes sao aplicados por IP e conta.
