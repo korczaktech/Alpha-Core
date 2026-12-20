@@ -226,7 +226,7 @@ async fn proteger_rotas_identidade(State(estado): State<EstadoAplicacao>, requis
     };
 
     if let Some(telemetria) = &estado.telemetria {
-        let latencia = inicio.elapsed().as_micros().min(u128::from(u64::MAX)) as u64;
+        let latencia = u64::try_from(inicio.elapsed().as_micros()).unwrap_or(u64::MAX);
         telemetria.registrar_requisicao(&aplicativo, &versao, &metodo, &caminho, resposta.status().as_u16(), latencia);
     }
 
@@ -280,7 +280,7 @@ async fn autenticar_fundador(
 
     let identificador_chave =
         ler_cabecalho(&headers, "x-chave-id").ok_or_else(|| resposta_evento(StatusCode::BAD_REQUEST, "cabecalho_obrigatorio", "Informe x-chave-id"))?;
-    validar_identificador(&identificador_chave, "identificador_chave").map_err(|erro| erro_identidade(erro))?;
+    validar_identificador(&identificador_chave, "identificador_chave").map_err(erro_identidade)?;
 
     let data_texto = ler_cabecalho(&headers, "x-data-assinatura")
         .ok_or_else(|| resposta_evento(StatusCode::BAD_REQUEST, "cabecalho_obrigatorio", "Informe x-data-assinatura"))?;
@@ -300,7 +300,8 @@ async fn autenticar_fundador(
                 "Nao foi possivel obter o horario do servidor",
             )
         })?
-        .as_secs() as i64;
+        .as_secs();
+    let agora = i64::try_from(agora).unwrap_or(i64::MAX);
     if !data_dentro_da_validade(data, agora, estado.configuracao.tolerancia_assinatura_segundos) {
         return Err(resposta_evento(
             StatusCode::UNAUTHORIZED,
