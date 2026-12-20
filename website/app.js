@@ -6,25 +6,40 @@ try{const saved=sessionStorage.getItem("alpha-core-console");if(saved)auth=JSON.
 let base=(auth?.api||"https://api.alphacore.korczaktech.com.br").replace(/\/$/,"");
 const API="https://api.alphacore.korczaktech.com.br", STORE="alpha-core-console";const esc=v=>String(v??"—").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));const n=v=>Number(v||0).toLocaleString("pt-BR");const dt=v=>v?new Date(Number(v)*1000).toLocaleString("pt-BR"):"—";
 function state(t,c=""){const e=$("#connection-state");if(e)e.innerHTML='<i class="lamp '+c+'"></i>'+esc(t)}function result(id,v){const e=$(id);if(e)e.textContent=typeof v==="string"?v:JSON.stringify(v,null,2)}function b64(bytes){let s="";new Uint8Array(bytes).forEach(x=>s+=String.fromCharCode(x));return btoa(s)}function un64(s){return Uint8Array.from(atob(s.trim()),c=>c.charCodeAt(0))}function hex(b){return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("")}function nonce(){return b64(crypto.getRandomValues(new Uint8Array(24))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"")}
-async function key(){if(!auth?.seed)throw Error("Informe a semente privada Ed25519.");const seed=un64(auth.seed);if(seed.length!==32)throw Error("A semente deve conter 32 bytes em Base64.");const p=Uint8Array.from([48,46,2,1,0,48,5,6,3,43,101,112,4,34,4,32]),der=new Uint8Array(p.length+32);der.set(p);der.set(seed,p.length);return crypto.subtle.importKey("pkcs8",der,{name:"Ed25519"},false,["sign"])}
+async function importarChave(seed){const bytes=un64(seed);if(bytes.length!==32)throw Error("A semente Ed25519 deve conter 32 bytes em Base64.");const prefix=Uint8Array.from([48,46,2,1,0,48,5,6,3,43,101,112,4,34,4,32]),der=new Uint8Array(prefix.length+32);der.set(prefix);der.set(bytes,prefix.length);return crypto.subtle.importKey("pkcs8",der,{name:"Ed25519"},false,["sign"])}
+function abrirBancoChaves(){return new Promise((resolve,reject)=>{const request=indexedDB.open("alpha-core-console",1);request.onupgradeneeded=()=>{if(!request.result.objectStoreNames.contains("chaves"))request.result.createObjectStore("chaves")};request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error)})}
+async function guardarChavePrivada(chave){const db=await abrirBancoChaves();try{await new Promise((resolve,reject)=>{const tx=db.transaction("chaves","readwrite");tx.objectStore("chaves").put(chave,"fundador");tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error)})}finally{db.close()}}
+async function carregarChavePrivada(){const db=await abrirBancoChaves();try{return await new Promise((resolve,reject)=>{const tx=db.transaction("chaves","readonly"),request=tx.objectStore("chaves").get("fundador");request.onsuccess=()=>resolve(request.result||null);request.onerror=()=>reject(request.error)})}finally{db.close()}}
+async function removerChavePrivada(){const db=await abrirBancoChaves();try{await new Promise((resolve,reject)=>{const tx=db.transaction("chaves","readwrite");tx.objectStore("chaves").delete("fundador");tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error)})}finally{db.close()}}
+async function key(){const chave=await carregarChavePrivada();if(!chave)throw Error("Nenhuma chave privada local. Informe a semente Ed25519 ou faça a primeira ativação.");return chave}
+async function validarParEd25519(seed,publica){const privada=await importarChave(seed),publicKey=await crypto.subtle.importKey("raw",un64(publica),{name:"Ed25519"},false,["verify"]),desafio=crypto.getRandomValues(new Uint8Array(32)),assinatura=await crypto.subtle.sign("Ed25519",privada,desafio);if(!await crypto.subtle.verify("Ed25519",publicKey,assinatura,desafio))throw Error("A chave pública não corresponde à semente privada.");return privada}
 async function signed(path,body={}){if(!auth?.token)throw Error("Console desconectado. Configure as credenciais.");const payload=JSON.stringify(body),bytes=new TextEncoder().encode(payload),time=String(Math.floor(Date.now()/1000)),nc=nonce(),th=hex(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(auth.token))),bh=hex(await crypto.subtle.digest("SHA-256",bytes)),canonical=["ALPHA-CORE-REQUEST-V1","POST",path,auth.app,auth.version,auth.keyId,time,nc,th,bh].join("\n"),sig=await crypto.subtle.sign("Ed25519",await key(),new TextEncoder().encode(canonical));const r=await fetch(base+path,{method:"POST",cache:"no-store",headers:{"content-type":"application/json",authorization:"Bearer "+auth.token,"x-aplicativo":auth.app,"x-versao-aplicativo":auth.version,"x-chave-id":auth.keyId,"x-data-assinatura":time,"x-nonce":nc,"x-assinatura":b64(sig),"x-versao-assinatura":"1"},body:payload});let data;try{data=await r.json()}catch{data={}}if(!r.ok)throw Error(r.status+" "+(data.codigo||"erro")+": "+(data.mensagem||r.statusText));return data}
+async function loginAssinado(body={}){const payload=JSON.stringify(body),bytes=new TextEncoder().encode(payload),time=String(Math.floor(Date.now()/1000)),nc=nonce(),th=hex(await crypto.subtle.digest("SHA-256",new Uint8Array())),bh=hex(await crypto.subtle.digest("SHA-256",bytes)),canonical=["ALPHA-CORE-REQUEST-V1","POST","/api/v1/identidades/login",auth.app,auth.version,auth.keyId,time,nc,th,bh].join("\\n"),sig=await crypto.subtle.sign("Ed25519",await key(),new TextEncoder().encode(canonical));const r=await fetch(base+"/api/v1/identidades/login",{method:"POST",cache:"no-store",headers:{"content-type":"application/json","x-aplicativo":auth.app,"x-versao-aplicativo":auth.version,"x-chave-id":auth.keyId,"x-data-assinatura":time,"x-nonce":nc,"x-assinatura":b64(sig),"x-versao-assinatura":"1"},body:payload});let data;try{data=await r.json()}catch{data={}}if(!r.ok)throw Error(r.status+" "+(data.codigo||"erro")+": "+(data.mensagem||r.statusText));return data}
+async function recuperarAcesso(body,credencial){const r=await fetch(base+"/api/v1/identidades/recuperar-fundador",{method:"POST",cache:"no-store",headers:{"content-type":"application/json","x-token-recuperacao":credencial,"x-aplicativo":auth.app,"x-versao-aplicativo":auth.version},body:JSON.stringify(body)});let data;try{data=await r.json()}catch{data={}}if(!r.ok)throw Error(r.status+" "+(data.codigo||"erro")+": "+(data.mensagem||r.statusText));return data}
+
 async function pub(path){const r=await fetch(base+path,{cache:"no-store"});const d=await r.json();if(!r.ok)throw Error(r.status);return d}
 function metric(a,b,c=""){return '<div class="metric"><label>'+a+'</label><strong>'+b+'</strong><small>'+c+'</small></div>'}function table(head,rows,empty="Nenhum registro retornado."){if(!rows?.length)return '<div class="empty">'+empty+'</div>';return '<div class="table-wrap"><table><thead><tr>'+head.map(x=>'<th>'+x+'</th>').join("")+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(x=>'<td>'+x+'</td>').join("")+'</tr>').join("")+'</tbody></table></div>'}
 function connect(){
  const e=$("#connection-form");
- e.innerHTML='<div class="section-head"><h2>Login administrativo</h2><p>Autenticação de fundador · credenciais válidas nesta sessão.</p></div><form id="auth-form" class="panel panel-pad"><div class="form-grid"><div class="field"><label>URL da API</label><input name="api" type="url" value="'+esc(auth?.api||API)+'" required></div><div class="field"><label>Aplicativo</label><input name="app" value="'+esc(auth?.app||"alpha-admin")+'" required></div><div class="field"><label>Versão cadastrada</label><input name="version" value="'+esc(auth?.version||"1.0.0")+'" required></div><div class="field"><label>Identificador da chave</label><input name="keyId" value="'+esc(auth?.keyId||"admin-web-01")+'" required></div><div class="field full"><label>JWT administrativo</label><textarea name="token" autocomplete="off" spellcheck="false" required>'+esc(auth?.token||"")+'</textarea></div><div class="field full"><label>Semente privada Ed25519 (Base64, 32 bytes)</label><input name="seed" type="password" autocomplete="off" value="'+esc(auth?.seed||"")+'" required><span class="help">A semente é usada localmente pelo navegador para assinar requisições. Ela não é enviada à API nem deve ser compartilhada.</span></div></div><div class="form-actions"><button class="button" id="login-button" type="submit">Entrar no console</button><button class="button secondary" type="button" id="clear-auth">Desconectar</button><span id="auth-msg" class="help" role="status"></span></div></form>';
+ e.innerHTML='<div class="section-head"><h2>Login administrativo</h2><p>Autenticação de fundador por chave Ed25519.</p></div><form id="auth-form" class="panel panel-pad"><div class="form-grid"><div class="field"><label>URL da API</label><input name="api" type="url" value="'+esc(auth?.api||API)+'" required></div><div class="field"><label>Aplicativo</label><input name="app" value="'+esc(auth?.app||"alpha-admin")+'" readonly required></div><div class="field"><label>Versão cadastrada</label><input name="version" value="'+esc(auth?.version||"1.0.0")+'" required></div><div class="field"><label>Identificador da chave</label><input name="keyId" value="'+esc(auth?.keyId||"admin-web-01")+'" required></div><div class="field full"><label>Semente privada Ed25519 (Base64, 32 bytes)</label><input name="seed" type="password" autocomplete="off"><span class="help">Opcional se a chave não exportável já estiver armazenada neste navegador. A semente não é enviada à API nem gravada como texto no sessionStorage.</span></div></div><div class="form-actions"><button class="button" id="login-button" type="submit">Entrar no console</button><button class="button secondary" type="button" id="clear-auth">Desconectar e apagar chave local</button><span id="auth-msg" class="help" role="status"></span></div></form><details class="panel panel-pad" style="margin-top:16px"><summary><strong>Primeira ativação ou recuperação</strong></summary><p class="help">Gere um par com <code>cargo run --release -- gerar-chave-recuperacao</code> e uma credencial com <code>cargo run --release -- gerar-credencial-recuperacao</code>. Cole aqui os valores exibidos localmente. A credencial de recuperação é usada uma vez e não será armazenada pelo navegador.</p><form id="recovery-form"><div class="form-grid"><div class="field full"><label>Credencial de recuperação</label><input name="credential" type="password" autocomplete="off" required></div><div class="field"><label>Novo identificador da chave</label><input name="keyId" autocomplete="off" required></div><div class="field"><label>Sujeito fundador (opcional)</label><input name="subject" autocomplete="off"></div><div class="field full"><label>Chave pública Ed25519 (Base64)</label><input name="publicKey" autocomplete="off" required></div><div class="field full"><label>Semente privada Ed25519 (Base64, 32 bytes)</label><input name="seed" type="password" autocomplete="off" required></div></div><div class="form-actions"><button class="button" id="recovery-button" type="submit">Recuperar e ativar</button><span id="recovery-msg" class="help" role="status"></span></div></form></details><div class="notice" style="margin-top:12px">Esta é uma console web temporária. A chave privada é importada como CryptoKey não exportável no IndexedDB do navegador. Para uso definitivo, o aplicativo Android deve manter a chave no Android Keystore.</div>';
+
  $("#auth-form").onsubmit=async event=>{
   event.preventDefault();
   const form=event.currentTarget,button=$("#login-button"),message=$("#auth-msg");
   const candidate=Object.fromEntries(new FormData(form));
-  candidate.api=candidate.api.trim().replace(/\/$/,"");
+  candidate.api=candidate.api.trim().replace(/\\/$/,"");
+  const seed=(candidate.seed||"").trim();delete candidate.seed;
   const previousAuth=auth,previousBase=base;
   auth=candidate;base=candidate.api;
-  button.disabled=true;message.textContent="Validando credenciais na API...";
+  button.disabled=true;message.textContent="Assinando e autenticando na API...";
   try{
-   await signed("/api/v1/privado/telemetria/saude",{});
+   if(seed)await guardarChavePrivada(await importarChave(seed));
+   else if(!await carregarChavePrivada())throw Error("Informe a semente privada ou faça a primeira ativação.");
+   const data=await loginAssinado({});
+   auth={...candidate,token:data.jwt_administrativo};
    sessionStorage.setItem(STORE,JSON.stringify(auth));
-   message.textContent="Autenticação confirmada. Dados privados autorizados.";
+   form.elements.namedItem("seed").value="";
+   message.textContent="Login concluído. Sessão válida até "+new Date(data.expira_em_unix*1000).toLocaleString("pt-BR")+".";
    state("Fundador autenticado","ok");
    if(page==="overview")loadOverview();
    if(page==="telemetry")loadTelemetry();
@@ -34,8 +49,41 @@ function connect(){
    state("Falha na autenticação","fail");
   }finally{button.disabled=false}
  };
- $("#clear-auth").onclick=()=>{
+
+ $("#recovery-form").onsubmit=async event=>{
+  event.preventDefault();
+  const form=event.currentTarget,button=$("#recovery-button"),message=$("#recovery-msg");
+  const recovery=Object.fromEntries(new FormData(form));
+  const common=Object.fromEntries(new FormData($("#auth-form")));
+  const candidate={api:common.api.trim().replace(/\\/$/,""),app:common.app,version:common.version,keyId:recovery.keyId.trim()};
+  const previousAuth=auth,previousBase=base;
+  button.disabled=true;message.textContent="Validando o par de chaves e a credencial...";
+  auth=candidate;base=candidate.api;
+  try{
+   const chavePrivada=await validarParEd25519(recovery.seed.trim(),recovery.publicKey.trim());
+   await guardarChavePrivada(chavePrivada);
+   const pedido={identificador_chave:candidate.keyId,chave_publica:recovery.publicKey.trim()};
+   if(recovery.subject.trim())pedido.sujeito_fundador=recovery.subject.trim();
+   const data=await recuperarAcesso(pedido,recovery.credential.trim());
+   auth={...candidate,token:data.jwt_administrativo};
+   sessionStorage.setItem(STORE,JSON.stringify(auth));
+   $("#auth-form").elements.namedItem("keyId").value=candidate.keyId;
+   $("#auth-form").elements.namedItem("seed").value="";
+   form.reset();
+   message.textContent="Acesso recuperado e sessão administrativa criada.";
+   state("Fundador autenticado","ok");
+   if(page==="overview")loadOverview();
+   if(page==="telemetry")loadTelemetry();
+  }catch(error){
+   auth=previousAuth;base=previousBase;
+   message.textContent="Falha na recuperação: "+error.message;
+   state("Recuperação recusada","fail");
+  }finally{button.disabled=false}
+ };
+
+ $("#clear-auth").onclick=async()=>{
   sessionStorage.removeItem(STORE);auth=null;base=API;
+  await removerChavePrivada().catch(()=>{});
   connect();state("Desconectado");
  };
 }
@@ -53,6 +101,11 @@ if(page==="telemetry")$("#refresh").onclick=loadTelemetry;if(page==="gateway")$(
 if(page==="identity"){$("#load-keys").onclick=async()=>{const d=await run("/api/v1/privado/identidades/chaves/consultar",{aplicativo:$("#identity-app").value.trim()},"#identity-result");if(Array.isArray(d))$("#keys").innerHTML=table(["Aplicativo","Identificador","Estado","Criada em","Motivo"],d.map(k=>[esc(k.aplicativo),esc(k.identificador),esc(k.estado),dt(k.criada_em),esc(k.motivo_revogacao||"—")]))};for(const [id,path] of [["register","/api/v1/privado/identidades/chaves/registrar"],["revoke-key","/api/v1/privado/identidades/chaves/revogar"],["revoke-token","/api/v1/privado/identidades/tokens/revogar"]])$("#"+id).onsubmit=e=>{e.preventDefault();run(path,Object.fromEntries(new FormData(e.currentTarget)),"#identity-result")}}
 if(auth){
  (async()=>{try{
+  if(auth.seed){
+   const seedLegada=auth.seed;delete auth.seed;
+   await guardarChavePrivada(await importarChave(seedLegada));
+   sessionStorage.setItem(STORE,JSON.stringify(auth));
+  }
   await signed("/api/v1/privado/telemetria/saude",{});
   state("Fundador autenticado","ok");
   if(page==="overview")loadOverview();
