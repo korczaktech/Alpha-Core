@@ -32,7 +32,6 @@ struct DocumentoConfiguracaoCentral {
     intervalo_telemetria_segundos: u64,
     retencao_telemetria_dias: u64,
     identificador_chave_servidor: String,
-    chave_privada_servidor_base64: Option<String>,
 }
 
 pub async fn carregar_ou_migrar(cliente: &Client, configuracao: &mut Configuracao) -> Result<(), String> {
@@ -76,7 +75,6 @@ pub async fn carregar_ou_migrar(cliente: &Client, configuracao: &mut Configuraca
                 intervalo_telemetria_segundos: configuracao.intervalo_telemetria_segundos,
                 retencao_telemetria_dias: configuracao.retencao_telemetria_dias,
                 identificador_chave_servidor: configuracao.identificador_chave_servidor.clone(),
-                chave_privada_servidor_base64: configuracao.chave_privada_servidor.map(|chave| STANDARD.encode(chave)),
             };
             match colecao.insert_one(documento.clone()).await {
                 Ok(_) => documento,
@@ -118,10 +116,8 @@ pub async fn carregar_ou_migrar(cliente: &Client, configuracao: &mut Configuraca
     configuracao.intervalo_telemetria_segundos = documento.intervalo_telemetria_segundos;
     configuracao.retencao_telemetria_dias = documento.retencao_telemetria_dias;
     configuracao.identificador_chave_servidor = documento.identificador_chave_servidor;
-    configuracao.chave_privada_servidor = documento.chave_privada_servidor_base64.map(|valor| {
-        let bytes = STANDARD.decode(valor).map_err(|_| "Chave privada do servidor no MongoDB possui Base64 invalido".to_owned())?;
-        bytes.try_into().map_err(|_| "Chave privada do servidor no MongoDB precisa conter 32 bytes".to_owned())
-    }).transpose()?;
+    // A semente privada Ed25519 do servidor nunca e persistida em texto claro no MongoDB.
+    configuracao.chave_privada_servidor = None;
 
     migrar_credencial_recuperacao_legada(cliente, &configuracao.mongodb_banco).await?;
     Ok(())
