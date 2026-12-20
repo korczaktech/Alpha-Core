@@ -59,19 +59,7 @@ impl Configuracao {
         let aceitar_assinatura_legada = ler_variavel("ACEITAR_ASSINATURA_LEGADA", "true")?
             .parse::<bool>()
             .map_err(|erro| format!("ACEITAR_ASSINATURA_LEGADA invalido: {erro}"))?;
-        let chave_privada_servidor = match env::var("CHAVE_PRIVADA_SERVIDOR") {
-            Ok(valor) if !valor.trim().is_empty() => {
-                let bytes = STANDARD
-                    .decode(valor.trim())
-                    .map_err(|_| "CHAVE_PRIVADA_SERVIDOR precisa estar em Base64".to_owned())?;
-                let chave: [u8; 32] = bytes
-                    .try_into()
-                    .map_err(|_| "CHAVE_PRIVADA_SERVIDOR precisa conter 32 bytes Ed25519".to_owned())?;
-                Some(chave)
-            }
-            Ok(_) | Err(env::VarError::NotPresent) => None,
-            Err(erro) => return Err(format!("Nao foi possivel ler CHAVE_PRIVADA_SERVIDOR: {erro}")),
-        };
+        let chave_privada_servidor = None;
 
         let emissor_token = ler_variavel("EMISSOR_TOKEN", "korczaktech")?;
         let audiencia_token = ler_variavel("AUDIENCIA_TOKEN", "alpha-core")?;
