@@ -45,7 +45,7 @@ impl Configuracao {
 
         let segredo_token = env::var("CHAVE_TOKEN").unwrap_or_default();
         let mongodb_uri = ler_obrigatoria("MONGODB_URI")?;
-        let mongodb_banco = ler_variavel("MONGODB_BANCO", "alpha_core")?;
+        let mongodb_banco = ler_variavel("MONGODB_BANCO", "Alphacore")?;
 
         let identificador_chave_servidor = ler_variavel("IDENTIFICADOR_CHAVE_SERVIDOR", "alpha-core-01")?;
         if identificador_chave_servidor.trim().is_empty()
