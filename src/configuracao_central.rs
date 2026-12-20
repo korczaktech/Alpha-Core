@@ -108,7 +108,7 @@ pub async fn carregar_ou_migrar(cliente: &Client, configuracao: &mut Configuraca
         let cifrado = cifrar_segredo(&segredo, &configuracao.mongodb_uri)?;
         colecao.update_one(
             doc! { "_id": "principal", "segredo_jwt_base64": legado },
-            doc! { "$set": { "segredo_jwt_cifrado_base64": cifrado }, "$unset": { "segredo_jwt_base64": "" } },
+            doc! { "$set": { "segredo_jwt_cifrado_base64": cifrado.clone() }, "$unset": { "segredo_jwt_base64": "" } },
         ).await.map_err(|erro| format!("Falha ao cifrar segredo JWT legado no MongoDB: {erro}"))?;
         documento.segredo_jwt_cifrado_base64 = Some(cifrado);
         documento.segredo_jwt_base64 = None;
