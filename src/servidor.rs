@@ -380,6 +380,22 @@ async fn autenticar_fundador(
             )
         })?;
 
+    if !estado
+        .limitador
+        .permitir(
+            format!("chave:{aplicativo}:{identificador_chave}"),
+            estado.configuracao.limite_por_conta,
+            Duration::from_secs(estado.configuracao.janela_limite_segundos),
+        )
+        .await
+    {
+        return Err(resposta_evento(
+            StatusCode::TOO_MANY_REQUESTS,
+            "limite_por_chave",
+            "O limite de autenticacoes desta chave foi atingido",
+        ));
+    }
+
     let validade = validade_nonce(estado.configuracao.tolerancia_assinatura_segundos);
     let nonce_novo = servico
         .registrar_nonce(&aplicativo, &identificador_chave, &nonce, validade)
@@ -396,22 +412,6 @@ async fn autenticar_fundador(
             StatusCode::CONFLICT,
             "requisicao_repetida",
             "Esta requisicao ja foi recebida anteriormente",
-        ));
-    }
-
-    if !estado
-        .limitador
-        .permitir(
-            format!("chave:{aplicativo}:{identificador_chave}"),
-            estado.configuracao.limite_por_conta,
-            Duration::from_secs(estado.configuracao.janela_limite_segundos),
-        )
-        .await
-    {
-        return Err(resposta_evento(
-            StatusCode::TOO_MANY_REQUESTS,
-            "limite_por_chave",
-            "O limite de autenticacoes desta chave foi atingido",
         ));
     }
 
