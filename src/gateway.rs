@@ -350,6 +350,25 @@ async fn validar_requisicao_interna(State(estado): State<EstadoAplicacao>, requi
             "A chave de assinatura nao pertence a identidade autenticada",
         );
     }
+    if aplicativo == estado.configuracao.aplicativo_administrativo {
+        let Some(identidades) = &estado.identidades else {
+            return resposta_erro(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "cofre_indisponivel",
+                "O registro central de identidades nao esta disponivel",
+            );
+        };
+        match identidades.sujeito_da_chave(&aplicativo, &identificador_chave).await {
+            Ok(Some(sujeito)) if sujeito == dados_token.sujeito => {}
+            _ => {
+                return resposta_erro(
+                    StatusCode::FORBIDDEN,
+                    "chave_nao_vinculada",
+                    "A chave administrativa nao pertence ao sujeito autenticado",
+                );
+            }
+        }
+    }
 
     let data_texto = match ler_cabecalho(&partes.headers, "x-data-assinatura") {
         Some(valor) => valor,
