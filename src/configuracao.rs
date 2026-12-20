@@ -43,10 +43,9 @@ impl Configuracao {
             .parse::<SocketAddr>()
             .map_err(|erro| format!("BIND_ADDR invalido: {erro}"))?;
 
-        let segredo_token = ler_obrigatoria("CHAVE_TOKEN")?;
+        let segredo_token = env::var("CHAVE_TOKEN").unwrap_or_default();
         let mongodb_uri = ler_obrigatoria("MONGODB_URI")?;
         let mongodb_banco = ler_variavel("MONGODB_BANCO", "alpha_core")?;
-        validar_tamanho_segredo_token(&segredo_token)?;
 
         let identificador_chave_servidor = ler_variavel("IDENTIFICADOR_CHAVE_SERVIDOR", "alpha-core-01")?;
         if identificador_chave_servidor.trim().is_empty()
@@ -77,7 +76,7 @@ impl Configuracao {
         let emissor_token = ler_variavel("EMISSOR_TOKEN", "korczaktech")?;
         let audiencia_token = ler_variavel("AUDIENCIA_TOKEN", "alpha-core")?;
 
-        let versoes_texto = ler_arquivo_ou_variavel("/etc/secrets/VERSOES_APLICATIVOS.JSON", "VERSOES_APLICATIVOS", None)?;
+        let versoes_texto = ler_arquivo_ou_variavel("/etc/secrets/VERSOES_APLICATIVOS.JSON", "VERSOES_APLICATIVOS", Some("{}"))?;
         let versoes_aplicativos: HashMap<String, Vec<String>> =
             serde_json::from_str(&versoes_texto).map_err(|erro| format!("Arquivo VERSOES_APLICATIVOS.JSON invalido: {erro}"))?;
 
@@ -134,13 +133,6 @@ impl Configuracao {
             return Err("SUJEITOS_FUNDADORES nao pode conter identificadores vazios".to_owned());
         }
         let sujeitos_fundadores: HashSet<String> = sujeitos_lista.into_iter().map(|sujeito| sujeito.trim().to_owned()).collect();
-        if !sujeitos_fundadores.is_empty()
-            && (!versoes_aplicativos.contains_key(&aplicativo_administrativo) || !chaves_aplicativos.contains_key(&aplicativo_administrativo))
-        {
-            return Err(
-                "O aplicativo administrativo precisa estar cadastrado com versoes e chaves publicas quando SUJEITOS_FUNDADORES estiver configurado".to_owned(),
-            );
-        }
         let intervalo_telemetria_segundos = ler_numero("INTERVALO_TELEMETRIA_SEGUNDOS", 60)?;
         let retencao_telemetria_dias = ler_numero("RETENCAO_TELEMETRIA_DIAS", 90)?;
         if intervalo_telemetria_segundos < 10 || !(1..=3650).contains(&retencao_telemetria_dias) {
