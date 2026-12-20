@@ -55,7 +55,10 @@ struct DocumentoFundador {
 struct DocumentoRecuperacao {
     #[serde(rename = "_id")]
     hash_credencial: String,
-    usada_em: DateTime,
+    estado: String,
+    criada_em: DateTime,
+    expira_em_data: DateTime,
+    usada_em: Option<DateTime>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -182,6 +185,13 @@ impl ServicoIdentidades {
             .await
             .map_err(|erro| format!("Falha ao preparar expiracao de sessoes: {erro}"))?;
 
+        let indice_recuperacoes_ttl = IndexModel::builder()
+            .keys(doc! { "expira_em_data": 1 })
+            .options(IndexOptions::builder().name("identidade_recuperacao_ttl".to_owned()).expire_after(std::time::Duration::ZERO).build())
+            .build();
+        recuperacoes.create_index(indice_recuperacoes_ttl).await
+            .map_err(|erro| format!("Falha ao preparar expiracao de credenciais de recuperacao: {erro}"))?;
+
         let servico = Self { chaves, revogacoes, nonces, sessoes, auditoria, recuperacoes, fundadores };
         servico.carregar_chaves_iniciais(configuracao).await?;
         servico.carregar_fundadores_iniciais(configuracao).await?;
@@ -217,6 +227,13 @@ impl ServicoIdentidades {
             "estado": "ativo"
         }).await.map_err(|_| "Falha ao consultar registro de fundador".to_owned())?;
         Ok(registro.is_some())
+    }
+
+    pub async fn permissoes_fundador(&self, sujeito: &str, aplicativo: &str) -> Result<Vec<String>, String> {
+        let registro = self.fundadores.find_one(doc! { "_id": sujeito, "aplicativo": aplicativo, "estado": "ativo" }).await
+            .map_err(|_| "Falha ao consultar permissoes do fundador".to_owned())?
+            .ok_or_else(|| "entrada:O fundador nao esta ativo no MongoDB".to_owned())?;
+        Ok(registro.permissoes)
     }
 
     pub async fn listar_fundadores_ativos(&self, aplicativo: &str) -> Result<Vec<String>, String> {
@@ -400,16 +417,22 @@ impl ServicoIdentidades {
             .map_err(|_| "entrada:A chave publica Ed25519 e invalida".to_owned())?;
 
         let hash_credencial = hex::encode(Sha256::digest(credencial.as_bytes()));
-        self.recuperacoes.insert_one(DocumentoRecuperacao {
-            hash_credencial,
-            usada_em: DateTime::now(),
-        }).await.map_err(|erro| {
-            if erro.to_string().contains("E11000") {
-                "entrada:Esta credencial de recuperacao ja foi utilizada".to_owned()
-            } else {
-                "Falha ao registrar uso da credencial de recuperacao".to_owned()
-            }
-        })?;
+        let existente = self.recuperacoes.find_one(doc! { "_id": &hash_credencial }).await
+            .map_err(|_| "Falha ao consultar credencial de recuperacao no MongoDB".to_owned())?
+            .ok_or_else(|| "entrada:Credencial de recuperacao invalida".to_owned())?;
+        if existente.estado != "disponivel"
+            || existente.usada_em.is_some()
+            || existente.expira_em_data.timestamp_millis() <= DateTime::now().timestamp_millis()
+        {
+            return Err("entrada:Credencial de recuperacao invalida, expirada ou ja utilizada".to_owned());
+        }
+        let consumo = self.recuperacoes.update_one(
+            doc! { "_id": &hash_credencial, "estado": "disponivel", "expira_em_data": { "$gt": DateTime::now() } },
+            doc! { "$set": { "estado": "usada", "usada_em": DateTime::now() } },
+        ).await.map_err(|_| "Falha ao consumir credencial de recuperacao no MongoDB".to_owned())?;
+        if consumo.modified_count != 1 {
+            return Err("entrada:Credencial de recuperacao invalida, expirada ou ja utilizada".to_owned());
+        }
 
         let documento = DocumentoChave {
             id: format!("{}:{}", nova.aplicativo, nova.identificador),
