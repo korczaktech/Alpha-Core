@@ -270,7 +270,7 @@ async fn recuperar_acesso_fundador(
     servico
         .recuperar_chave_fundador(
             &estado.configuracao,
-            &segredo_recebido,
+            segredo_recebido,
             &sujeito,
             crate::identidades::NovaChavePublica {
                 aplicativo: aplicativo.clone(),
