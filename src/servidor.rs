@@ -1,4 +1,4 @@
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::time::{Duration, Instant};
 
 use axum::body::{Body, Bytes};
@@ -244,10 +244,18 @@ async fn proteger_rotas_identidade(State(estado): State<EstadoAplicacao>, requis
     let caminho = requisicao.uri().path().to_owned();
     let aplicativo = ler_cabecalho(requisicao.headers(), "x-aplicativo").unwrap_or_else(|| "desconhecido".to_owned());
     let versao = ler_cabecalho(requisicao.headers(), "x-versao-aplicativo").unwrap_or_else(|| "nao_permitida".to_owned());
-    let ip = requisicao
-        .extensions()
-        .get::<ConnectInfo<SocketAddr>>()
-        .map(|ConnectInfo(endereco)| endereco.ip().to_string())
+    let ip_encaminhado = if estado.configuracao.confiar_ip_encaminhado {
+        requisicao
+            .headers()
+            .get("cf-connecting-ip")
+            .and_then(|valor| valor.to_str().ok())
+            .and_then(|valor| valor.trim().parse::<IpAddr>().ok())
+    } else {
+        None
+    };
+    let ip = ip_encaminhado
+        .or_else(|| requisicao.extensions().get::<ConnectInfo<SocketAddr>>().map(|ConnectInfo(endereco)| endereco.ip()))
+        .map(|endereco| endereco.to_string())
         .unwrap_or_else(|| "origem-desconhecida".to_owned());
     let janela = Duration::from_secs(estado.configuracao.janela_limite_segundos);
 
