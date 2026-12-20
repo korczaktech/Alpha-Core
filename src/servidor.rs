@@ -254,7 +254,12 @@ async fn proteger_rotas_identidade(State(estado): State<EstadoAplicacao>, requis
         None
     };
     let ip = ip_encaminhado
-        .or_else(|| requisicao.extensions().get::<ConnectInfo<SocketAddr>>().map(|ConnectInfo(endereco)| endereco.ip()))
+        .or_else(|| {
+            requisicao
+                .extensions()
+                .get::<ConnectInfo<SocketAddr>>()
+                .map(|ConnectInfo(endereco)| endereco.ip())
+        })
         .map(|endereco| endereco.to_string())
         .unwrap_or_else(|| "origem-desconhecida".to_owned());
     let janela = Duration::from_secs(estado.configuracao.janela_limite_segundos);
