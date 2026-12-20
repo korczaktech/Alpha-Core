@@ -256,7 +256,7 @@ async fn validar_requisicao_interna(State(estado): State<EstadoAplicacao>, requi
         }
     };
 
-    let dados_token = match validar_token(&token, &estado.configuracao) {
+    let mut dados_token = match validar_token(&token, &estado.configuracao) {
         Ok(dados) => dados,
         Err(_) => {
             return resposta_erro(StatusCode::UNAUTHORIZED, "token_invalido", "A autenticacao da requisicao nao foi aceita");
@@ -274,6 +274,25 @@ async fn validar_requisicao_interna(State(estado): State<EstadoAplicacao>, requi
                     "Nao foi possivel validar o estado da identidade",
                 );
             }
+        }
+    }
+
+    if aplicativo == estado.configuracao.aplicativo_administrativo {
+        let Some(identidades) = &estado.identidades else {
+            return resposta_erro(StatusCode::SERVICE_UNAVAILABLE, "cofre_indisponivel", "O registro central de identidades nao esta disponivel");
+        };
+        let permissoes_centrais = match identidades.permissoes_fundador(&dados_token.sujeito, &aplicativo).await {
+            Ok(permissoes) => permissoes,
+            Err(_) => return resposta_erro(StatusCode::FORBIDDEN, "fundador_nao_autorizado", "O fundador nao esta ativo no registro central do MongoDB"),
+        };
+        dados_token.permissoes.retain(|permissao| {
+            permissoes_centrais.iter().any(|central| central == permissao)
+                || (permissao == "admin:*" && permissoes_centrais.iter().any(|central| central == "admin:*"))
+        });
+        match identidades.sessao_ativa(&token).await {
+            Ok(true) => {}
+            Ok(false) => return resposta_erro(StatusCode::UNAUTHORIZED, "sessao_inativa", "A sessao administrativa nao esta ativa no MongoDB"),
+            Err(_) => return resposta_erro(StatusCode::SERVICE_UNAVAILABLE, "cofre_indisponivel", "Nao foi possivel consultar a sessao no MongoDB"),
         }
     }
 
