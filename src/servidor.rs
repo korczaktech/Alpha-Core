@@ -574,7 +574,7 @@ async fn consultar_saude_privada(
     confirmar_fundador_no_mongodb(&estado, &identidade).await?;
     let servico = obter_telemetria(&estado)?;
     servico
-        .consultar_saude(VERSAO_SERVICO, estado.configuracao.versoes_aplicativos.keys().cloned().collect())
+        .consultar_saude(VERSAO_SERVICO, &estado.configuracao.versoes_aplicativos)
         .await
         .map(Json)
         .map_err(erro_telemetria)
