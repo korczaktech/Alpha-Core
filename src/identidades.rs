@@ -213,8 +213,8 @@ impl ServicoIdentidades {
             recuperacoes,
             fundadores,
         };
-        servico.carregar_chaves_iniciais(configuracao).await?;
         servico.carregar_fundadores_iniciais(configuracao).await?;
+        servico.carregar_chaves_iniciais(configuracao).await?;
         Ok(servico)
     }
 
@@ -290,9 +290,25 @@ impl ServicoIdentidades {
                     .await
                     .map_err(|erro| format!("Falha ao consultar chave inicial: {erro}"))?;
                 if let Some(existente) = existente {
-                    // MongoDB is the source of truth for registered signing keys.
-                    // A stale deployment secret must never prevent the API from starting,
-                    // nor silently overwrite a key already persisted in the identity vault.
+                    if aplicativo == &configuracao.aplicativo_administrativo && existente.sujeito.is_none() {
+                        let fundadores = self.listar_fundadores_ativos(aplicativo).await?;
+                        if fundadores.len() == 1 {
+                            let sujeito = fundadores[0].clone();
+                            self.chaves
+                                .update_one(
+                                    doc! { "_id": &existente.id, "sujeito": { "$exists": false } },
+                                    doc! { "$set": { "sujeito": &sujeito } },
+                                )
+                                .await
+                                .map_err(|_| "Falha ao vincular chave administrativa ao fundador".to_owned())?;
+                            if let Err(erro) = self
+                                .registrar_auditoria("chave_vinculada_fundador", &sujeito, &existente.id)
+                                .await
+                            {
+                                tracing::error!(erro = %erro, "Falha ao auditar vinculo de chave administrativa");
+                            }
+                        }
+                    }
                     if existente.chave_publica != publica {
                         tracing::warn!(
                             aplicativo = %aplicativo,
@@ -302,11 +318,20 @@ impl ServicoIdentidades {
                     }
                     continue;
                 }
+                let sujeito = if aplicativo == &configuracao.aplicativo_administrativo {
+                    let fundadores = self.listar_fundadores_ativos(aplicativo).await?;
+                    if fundadores.len() != 1 {
+                        return Err("A chave administrativa inicial precisa de exatamente um fundador ativo para vinculacao".to_owned());
+                    }
+                    Some(fundadores[0].clone())
+                } else {
+                    None
+                };
                 let documento = DocumentoChave {
                     id: format!("{aplicativo}:{identificador}"),
                     aplicativo: aplicativo.clone(),
                     identificador: identificador.clone(),
-                    sujeito: None,
+                    sujeito,
                     chave_publica: publica,
                     estado: "ativa".to_owned(),
                     criada_em: DateTime::now(),
