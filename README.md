@@ -65,11 +65,13 @@ Os valores do arquivo de exemplo sao ilustrativos e precisam ser substituidos an
 | POST | /api/v1/privado/telemetria/resumo | Consulta metricas agregadas (fundador) |
 | POST | /api/v1/privado/telemetria/saude | Consulta saude do servico e aplicativos (fundador) |
 | POST | /api/v1/privado/telemetria/auditoria | Consulta auditoria agregada (fundador) |
+| POST | /api/v1/privado/governanca/configuracao | Consulta políticas centrais e resumo do cofre (permissão governanca:ler) |
 | POST | /api/v1/privado/identidades/chaves/registrar | Cadastra chave publica (fundador) |
 | POST | /api/v1/privado/identidades/chaves/revogar | Revoga chave publica (fundador) |
 | POST | /api/v1/privado/identidades/chaves/consultar | Consulta chaves (fundador) |
 | POST | /api/v1/privado/identidades/tokens/revogar | Revoga token por jti (fundador) |
-| POST | /api/v1/identidades/login | Autentica fundador com assinatura Ed25519 e cria sessao JWT persistida por hash no MongoDB |\n| POST | /api/v1/identidades/recuperar-fundador | Recupera acesso e rotaciona a chave do fundador usando credencial de uso unico do MongoDB |
+| POST | /api/v1/identidades/login | Autentica fundador com assinatura Ed25519 e cria sessao JWT persistida por hash no MongoDB |
+| POST | /api/v1/identidades/recuperar-fundador | Recupera acesso e rotaciona a chave do fundador usando credencial de uso unico do MongoDB |
 | GET | /api/v1/identidades/chave-servidor | Publica chave de verificacao do servidor (desativada nesta versão) |
 | GET | /api/v1/identidades/criptografia | Informa perfil criptografico |
 
