@@ -187,12 +187,27 @@ impl ServicoIdentidades {
 
         let indice_recuperacoes_ttl = IndexModel::builder()
             .keys(doc! { "expira_em_data": 1 })
-            .options(IndexOptions::builder().name("identidade_recuperacao_ttl".to_owned()).expire_after(std::time::Duration::ZERO).build())
+            .options(
+                IndexOptions::builder()
+                    .name("identidade_recuperacao_ttl".to_owned())
+                    .expire_after(std::time::Duration::ZERO)
+                    .build(),
+            )
             .build();
-        recuperacoes.create_index(indice_recuperacoes_ttl).await
+        recuperacoes
+            .create_index(indice_recuperacoes_ttl)
+            .await
             .map_err(|erro| format!("Falha ao preparar expiracao de credenciais de recuperacao: {erro}"))?;
 
-        let servico = Self { chaves, revogacoes, nonces, sessoes, auditoria, recuperacoes, fundadores };
+        let servico = Self {
+            chaves,
+            revogacoes,
+            nonces,
+            sessoes,
+            auditoria,
+            recuperacoes,
+            fundadores,
+        };
         servico.carregar_chaves_iniciais(configuracao).await?;
         servico.carregar_fundadores_iniciais(configuracao).await?;
         Ok(servico)
@@ -200,7 +215,10 @@ impl ServicoIdentidades {
 
     async fn carregar_fundadores_iniciais(&self, configuracao: &Configuracao) -> Result<(), String> {
         for sujeito in &configuracao.sujeitos_fundadores {
-            let existente = self.fundadores.find_one(doc! { "_id": sujeito }).await
+            let existente = self
+                .fundadores
+                .find_one(doc! { "_id": sujeito })
+                .await
                 .map_err(|_| "Falha ao consultar registro de fundador".to_owned())?;
             if existente.is_none() {
                 let documento = DocumentoFundador {
@@ -221,23 +239,33 @@ impl ServicoIdentidades {
     }
 
     pub async fn fundador_autorizado(&self, sujeito: &str, aplicativo: &str) -> Result<bool, String> {
-        let registro = self.fundadores.find_one(doc! {
-            "_id": sujeito,
-            "aplicativo": aplicativo,
-            "estado": "ativo"
-        }).await.map_err(|_| "Falha ao consultar registro de fundador".to_owned())?;
+        let registro = self
+            .fundadores
+            .find_one(doc! {
+                "_id": sujeito,
+                "aplicativo": aplicativo,
+                "estado": "ativo"
+            })
+            .await
+            .map_err(|_| "Falha ao consultar registro de fundador".to_owned())?;
         Ok(registro.is_some())
     }
 
     pub async fn permissoes_fundador(&self, sujeito: &str, aplicativo: &str) -> Result<Vec<String>, String> {
-        let registro = self.fundadores.find_one(doc! { "_id": sujeito, "aplicativo": aplicativo, "estado": "ativo" }).await
+        let registro = self
+            .fundadores
+            .find_one(doc! { "_id": sujeito, "aplicativo": aplicativo, "estado": "ativo" })
+            .await
             .map_err(|_| "Falha ao consultar permissoes do fundador".to_owned())?
             .ok_or_else(|| "entrada:O fundador nao esta ativo no MongoDB".to_owned())?;
         Ok(registro.permissoes)
     }
 
     pub async fn listar_fundadores_ativos(&self, aplicativo: &str) -> Result<Vec<String>, String> {
-        let mut cursor = self.fundadores.find(doc! { "aplicativo": aplicativo, "estado": "ativo" }).await
+        let mut cursor = self
+            .fundadores
+            .find(doc! { "aplicativo": aplicativo, "estado": "ativo" })
+            .await
             .map_err(|_| "Falha ao listar fundadores".to_owned())?;
         let mut sujeitos = Vec::new();
         while let Some(registro) = cursor.try_next().await.map_err(|_| "Falha ao ler fundadores".to_owned())? {
@@ -394,13 +422,7 @@ impl ServicoIdentidades {
         }
     }
 
-    pub async fn recuperar_chave_fundador(
-        &self,
-        configuracao: &Configuracao,
-        credencial: &str,
-        sujeito: &str,
-        nova: NovaChavePublica,
-    ) -> Result<(), String> {
+    pub async fn recuperar_chave_fundador(&self, configuracao: &Configuracao, credencial: &str, sujeito: &str, nova: NovaChavePublica) -> Result<(), String> {
         if nova.aplicativo != configuracao.aplicativo_administrativo {
             return Err("entrada:Recuperacao permitida somente para o aplicativo administrativo".to_owned());
         }
@@ -409,29 +431,35 @@ impl ServicoIdentidades {
         }
         validar_identificador(&nova.aplicativo, "aplicativo")?;
         validar_identificador(&nova.identificador, "identificador")?;
-        let bytes = STANDARD.decode(&nova.chave_publica)
+        let bytes = STANDARD
+            .decode(&nova.chave_publica)
             .map_err(|_| "entrada:A chave publica precisa estar em Base64".to_owned())?;
-        let bytes: [u8; 32] = bytes.try_into()
+        let bytes: [u8; 32] = bytes
+            .try_into()
             .map_err(|_| "entrada:A chave publica Ed25519 precisa ter 32 bytes".to_owned())?;
-        VerifyingKey::from_bytes(&bytes)
-            .map_err(|_| "entrada:A chave publica Ed25519 e invalida".to_owned())?;
+        VerifyingKey::from_bytes(&bytes).map_err(|_| "entrada:A chave publica Ed25519 e invalida".to_owned())?;
 
         let hash_credencial = hex::encode(Sha256::digest(credencial.as_bytes()));
-        let existente = self.recuperacoes.find_one(doc! { "_id": &hash_credencial }).await
+        let existente = self
+            .recuperacoes
+            .find_one(doc! { "_id": &hash_credencial })
+            .await
             .map_err(|_| "Falha ao consultar credencial de recuperacao no MongoDB".to_owned())?
             .ok_or_else(|| "entrada:Credencial de recuperacao invalida".to_owned())?;
         let _id_hash = &existente.hash_credencial;
         let _criada_em = &existente.criada_em;
-        if existente.estado != "disponivel"
-            || existente.usada_em.is_some()
-            || existente.expira_em_data.timestamp_millis() <= DateTime::now().timestamp_millis()
+        if existente.estado != "disponivel" || existente.usada_em.is_some() || existente.expira_em_data.timestamp_millis() <= DateTime::now().timestamp_millis()
         {
             return Err("entrada:Credencial de recuperacao invalida, expirada ou ja utilizada".to_owned());
         }
-        let consumo = self.recuperacoes.update_one(
-            doc! { "_id": &hash_credencial, "estado": "disponivel", "expira_em_data": { "$gt": DateTime::now() } },
-            doc! { "$set": { "estado": "usada", "usada_em": DateTime::now() } },
-        ).await.map_err(|_| "Falha ao consumir credencial de recuperacao no MongoDB".to_owned())?;
+        let consumo = self
+            .recuperacoes
+            .update_one(
+                doc! { "_id": &hash_credencial, "estado": "disponivel", "expira_em_data": { "$gt": DateTime::now() } },
+                doc! { "$set": { "estado": "usada", "usada_em": DateTime::now() } },
+            )
+            .await
+            .map_err(|_| "Falha ao consumir credencial de recuperacao no MongoDB".to_owned())?;
         if consumo.modified_count != 1 {
             return Err("entrada:Credencial de recuperacao invalida, expirada ou ja utilizada".to_owned());
         }
@@ -446,20 +474,29 @@ impl ServicoIdentidades {
             revogada_em: None,
             motivo_revogacao: None,
         };
-        self.chaves.insert_one(documento).await
+        self.chaves
+            .insert_one(documento)
+            .await
             .map_err(|_| "Falha ao registrar nova chave de recuperacao".to_owned())?;
 
-        self.chaves.update_many(
-            doc! { "aplicativo": &nova.aplicativo, "identificador": { "$ne": &nova.identificador }, "estado": "ativa" },
-            doc! { "$set": { "estado": "revogada", "revogada_em": DateTime::now(), "motivo_revogacao": "recuperacao_de_fundador" } },
-        ).await.map_err(|_| "Falha ao revogar chaves anteriores".to_owned())?;
+        self.chaves
+            .update_many(
+                doc! { "aplicativo": &nova.aplicativo, "identificador": { "$ne": &nova.identificador }, "estado": "ativa" },
+                doc! { "$set": { "estado": "revogada", "revogada_em": DateTime::now(), "motivo_revogacao": "recuperacao_de_fundador" } },
+            )
+            .await
+            .map_err(|_| "Falha ao revogar chaves anteriores".to_owned())?;
 
-        self.sessoes.update_many(
-            doc! { "aplicativo": &nova.aplicativo, "estado": "ativa" },
-            doc! { "$set": { "estado": "revogada" } },
-        ).await.map_err(|_| "Falha ao revogar sessoes anteriores".to_owned())?;
+        self.sessoes
+            .update_many(
+                doc! { "aplicativo": &nova.aplicativo, "estado": "ativa" },
+                doc! { "$set": { "estado": "revogada" } },
+            )
+            .await
+            .map_err(|_| "Falha ao revogar sessoes anteriores".to_owned())?;
 
-        self.registrar_auditoria("recuperacao_fundador", sujeito, &format!("{}:{}", nova.aplicativo, nova.identificador)).await?;
+        self.registrar_auditoria("recuperacao_fundador", sujeito, &format!("{}:{}", nova.aplicativo, nova.identificador))
+            .await?;
         Ok(())
     }
 
@@ -474,7 +511,9 @@ impl ServicoIdentidades {
             alvo: alvo.to_owned(),
             criada_em: DateTime::now(),
         };
-        self.auditoria.insert_one(documento).await
+        self.auditoria
+            .insert_one(documento)
+            .await
             .map_err(|_| "Falha ao registrar auditoria de identidade".to_owned())?;
         Ok(())
     }
@@ -499,7 +538,10 @@ impl ServicoIdentidades {
         match self.sessoes.insert_one(documento).await {
             Ok(_) => Ok(true),
             Err(erro) if erro.to_string().contains("E11000") => {
-                let existente = self.sessoes.find_one(doc! { "_id": &hash_jwt }).await
+                let existente = self
+                    .sessoes
+                    .find_one(doc! { "_id": &hash_jwt })
+                    .await
                     .map_err(|_| "Falha ao consultar sessao de identidade".to_owned())?;
                 Ok(existente.is_some_and(|sessao| {
                     sessao.estado == "ativa"
@@ -514,11 +556,15 @@ impl ServicoIdentidades {
 
     pub async fn sessao_ativa(&self, token: &str) -> Result<bool, String> {
         let hash_jwt = hex::encode(Sha256::digest(token.as_bytes()));
-        let sessao = self.sessoes.find_one(doc! {
-            "_id": hash_jwt,
-            "estado": "ativa",
-            "expira_em_data": { "$gt": DateTime::now() }
-        }).await.map_err(|_| "Falha ao consultar sessao administrativa no MongoDB".to_owned())?;
+        let sessao = self
+            .sessoes
+            .find_one(doc! {
+                "_id": hash_jwt,
+                "estado": "ativa",
+                "expira_em_data": { "$gt": DateTime::now() }
+            })
+            .await
+            .map_err(|_| "Falha ao consultar sessao administrativa no MongoDB".to_owned())?;
         Ok(sessao.is_some())
     }
 
@@ -540,10 +586,13 @@ impl ServicoIdentidades {
             Err(erro) if erro.to_string().contains("E11000") => {}
             Err(_) => return Err("Falha ao registrar revogacao de token".to_owned()),
         }
-        self.sessoes.update_many(
-            doc! { "jti": &revogacao.identificador_token, "estado": "ativa" },
-            doc! { "$set": { "estado": "revogada" } },
-        ).await.map_err(|_| "Falha ao revogar sessoes vinculadas ao token".to_owned())?;
+        self.sessoes
+            .update_many(
+                doc! { "jti": &revogacao.identificador_token, "estado": "ativa" },
+                doc! { "$set": { "estado": "revogada" } },
+            )
+            .await
+            .map_err(|_| "Falha ao revogar sessoes vinculadas ao token".to_owned())?;
         Ok(())
     }
 

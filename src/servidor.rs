@@ -19,8 +19,8 @@ use crate::modelos::{DadosToken, IdentidadeAutenticada, RespostaErro, RespostaGa
 use crate::sincronizacao::{ConsultaDeltas, NovaInscricaoSincronizacao, NovoDelta, ResultadoConsultaDeltas, ResultadoPublicacaoDelta, ServicoSincronizacao};
 use crate::telemetria::{RegistroAuditoriaAgregada, ResumoTelemetria, SaudePrivada, ServicoTelemetria};
 use crate::{NOME_SERVICO, VERSAO_SERVICO};
-use mongodb::options::ClientOptions;
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
+use mongodb::options::ClientOptions;
 
 pub async fn executar() -> Result<(), String> {
     let mut configuracao = Configuracao::carregar()?;
@@ -188,25 +188,60 @@ async fn recuperar_acesso_fundador(
 ) -> Result<Json<RespostaRecuperacaoFundador>, (StatusCode, Json<RespostaErro>)> {
     let segredo_recebido = headers.get("x-token-recuperacao").and_then(|v| v.to_str().ok()).unwrap_or_default();
     if segredo_recebido.len() < 32 {
-        return Err(resposta_evento(StatusCode::UNAUTHORIZED, "credencial_recuperacao_invalida", "A credencial de recuperacao nao foi aceita"));
+        return Err(resposta_evento(
+            StatusCode::UNAUTHORIZED,
+            "credencial_recuperacao_invalida",
+            "A credencial de recuperacao nao foi aceita",
+        ));
     }
 
     let servico = obter_identidades(&estado)?;
-    let fundadores = servico.listar_fundadores_ativos(&estado.configuracao.aplicativo_administrativo).await
+    let fundadores = servico
+        .listar_fundadores_ativos(&estado.configuracao.aplicativo_administrativo)
+        .await
         .map_err(erro_identidade)?;
     let sujeito = match pedido.sujeito_fundador {
         Some(sujeito) if fundadores.contains(&sujeito) => sujeito,
-        Some(_) => return Err(resposta_evento(StatusCode::FORBIDDEN, "fundador_nao_autorizado", "O sujeito informado nao consta no registro de fundadores do MongoDB")),
+        Some(_) => {
+            return Err(resposta_evento(
+                StatusCode::FORBIDDEN,
+                "fundador_nao_autorizado",
+                "O sujeito informado nao consta no registro de fundadores do MongoDB",
+            ));
+        }
         None if fundadores.len() == 1 => fundadores[0].clone(),
-        None => return Err(resposta_evento(StatusCode::BAD_REQUEST, "sujeito_obrigatorio", "Informe o sujeito fundador quando houver mais de um fundador registrado")),
+        None => {
+            return Err(resposta_evento(
+                StatusCode::BAD_REQUEST,
+                "sujeito_obrigatorio",
+                "Informe o sujeito fundador quando houver mais de um fundador registrado",
+            ));
+        }
     };
 
     let aplicativo = estado.configuracao.aplicativo_administrativo.clone();
-    let versao = estado.configuracao.versoes_aplicativos.get(&aplicativo)
-        .and_then(|versoes| versoes.first()).cloned()
-        .ok_or_else(|| resposta_evento(StatusCode::SERVICE_UNAVAILABLE, "aplicativo_sem_versao", "O aplicativo administrativo nao possui versao permitida"))?;
-    let agora = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
-        .map_err(|_| resposta_evento(StatusCode::INTERNAL_SERVER_ERROR, "relogio_indisponivel", "Nao foi possivel obter o horario do servidor"))?
+    let versao = estado
+        .configuracao
+        .versoes_aplicativos
+        .get(&aplicativo)
+        .and_then(|versoes| versoes.first())
+        .cloned()
+        .ok_or_else(|| {
+            resposta_evento(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "aplicativo_sem_versao",
+                "O aplicativo administrativo nao possui versao permitida",
+            )
+        })?;
+    let agora = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| {
+            resposta_evento(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "relogio_indisponivel",
+                "Nao foi possivel obter o horario do servidor",
+            )
+        })?
         .as_secs();
     let expiracao = agora.saturating_add(3600);
     let jti = uuid::Uuid::new_v4().to_string();
@@ -229,22 +264,32 @@ async fn recuperar_acesso_fundador(
         &Header::new(Algorithm::HS256),
         &claims,
         &EncodingKey::from_secret(&estado.configuracao.segredo_token),
-    ).map_err(|_| resposta_evento(StatusCode::INTERNAL_SERVER_ERROR, "falha_emissao_token", "Nao foi possivel emitir o novo token"))?;
+    )
+    .map_err(|_| resposta_evento(StatusCode::INTERNAL_SERVER_ERROR, "falha_emissao_token", "Nao foi possivel emitir o novo token"))?;
 
-    servico.recuperar_chave_fundador(
-        &estado.configuracao,
-        &segredo_recebido,
-        &sujeito,
-        crate::identidades::NovaChavePublica {
-            aplicativo: aplicativo.clone(),
-            identificador: pedido.identificador_chave.clone(),
-            chave_publica: pedido.chave_publica,
-        },
-    ).await.map_err(erro_identidade)?;
+    servico
+        .recuperar_chave_fundador(
+            &estado.configuracao,
+            &segredo_recebido,
+            &sujeito,
+            crate::identidades::NovaChavePublica {
+                aplicativo: aplicativo.clone(),
+                identificador: pedido.identificador_chave.clone(),
+                chave_publica: pedido.chave_publica,
+            },
+        )
+        .await
+        .map_err(erro_identidade)?;
 
     match servico.registrar_sessao(&jwt, &claims).await {
         Ok(true) => {}
-        _ => return Err(resposta_evento(StatusCode::SERVICE_UNAVAILABLE, "sessao_nao_registrada", "A chave foi rotacionada, mas o registro da sessao falhou; gere uma nova credencial de recuperacao antes de tentar novamente")),
+        _ => {
+            return Err(resposta_evento(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "sessao_nao_registrada",
+                "A chave foi rotacionada, mas o registro da sessao falhou; gere uma nova credencial de recuperacao antes de tentar novamente",
+            ));
+        }
     }
 
     Ok(Json(RespostaRecuperacaoFundador {
@@ -568,8 +613,7 @@ fn validar_acesso_fundador_com_permissoes(
     permissoes: &[&str],
 ) -> Result<(), (StatusCode, Json<RespostaErro>)> {
     let aplicativo_autorizado = identidade.aplicativo == estado.configuracao.aplicativo_administrativo;
-    let sujeito_autorizado = estado.configuracao.sujeitos_fundadores.is_empty()
-        || estado.configuracao.sujeitos_fundadores.contains(&identidade.sujeito);
+    let sujeito_autorizado = estado.configuracao.sujeitos_fundadores.is_empty() || estado.configuracao.sujeitos_fundadores.contains(&identidade.sujeito);
     let permissao_autorizada = identidade
         .permissoes
         .iter()
@@ -585,15 +629,17 @@ fn validar_acesso_fundador_com_permissoes(
     }
 }
 
-async fn confirmar_fundador_no_mongodb(
-    estado: &EstadoAplicacao,
-    identidade: &IdentidadeAutenticada,
-) -> Result<(), (StatusCode, Json<RespostaErro>)> {
+async fn confirmar_fundador_no_mongodb(estado: &EstadoAplicacao, identidade: &IdentidadeAutenticada) -> Result<(), (StatusCode, Json<RespostaErro>)> {
     let servico = obter_identidades(estado)?;
     match servico.permissoes_fundador(&identidade.sujeito, &identidade.aplicativo).await {
-        Ok(permissoes) if identidade.permissoes.iter().all(|permissao| {
-            permissao == "gateway:acessar" || permissoes.iter().any(|permitida| permitida == permissao)
-        }) => Ok(()),
+        Ok(permissoes)
+            if identidade
+                .permissoes
+                .iter()
+                .all(|permissao| permissao == "gateway:acessar" || permissoes.iter().any(|permitida| permitida == permissao)) =>
+        {
+            Ok(())
+        }
         Ok(_) => Err(resposta_evento(
             StatusCode::FORBIDDEN,
             "permissao_nao_cadastrada",

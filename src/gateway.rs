@@ -279,11 +279,21 @@ async fn validar_requisicao_interna(State(estado): State<EstadoAplicacao>, requi
 
     if aplicativo == estado.configuracao.aplicativo_administrativo {
         let Some(identidades) = &estado.identidades else {
-            return resposta_erro(StatusCode::SERVICE_UNAVAILABLE, "cofre_indisponivel", "O registro central de identidades nao esta disponivel");
+            return resposta_erro(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "cofre_indisponivel",
+                "O registro central de identidades nao esta disponivel",
+            );
         };
         let permissoes_centrais = match identidades.permissoes_fundador(&dados_token.sujeito, &aplicativo).await {
             Ok(permissoes) => permissoes,
-            Err(_) => return resposta_erro(StatusCode::FORBIDDEN, "fundador_nao_autorizado", "O fundador nao esta ativo no registro central do MongoDB"),
+            Err(_) => {
+                return resposta_erro(
+                    StatusCode::FORBIDDEN,
+                    "fundador_nao_autorizado",
+                    "O fundador nao esta ativo no registro central do MongoDB",
+                );
+            }
         };
         dados_token.permissoes.retain(|permissao| {
             permissoes_centrais.iter().any(|central| central == permissao)
@@ -292,7 +302,13 @@ async fn validar_requisicao_interna(State(estado): State<EstadoAplicacao>, requi
         match identidades.sessao_ativa(&token).await {
             Ok(true) => {}
             Ok(false) => return resposta_erro(StatusCode::UNAUTHORIZED, "sessao_inativa", "A sessao administrativa nao esta ativa no MongoDB"),
-            Err(_) => return resposta_erro(StatusCode::SERVICE_UNAVAILABLE, "cofre_indisponivel", "Nao foi possivel consultar a sessao no MongoDB"),
+            Err(_) => {
+                return resposta_erro(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "cofre_indisponivel",
+                    "Nao foi possivel consultar a sessao no MongoDB",
+                );
+            }
         }
     }
 
@@ -476,11 +492,13 @@ async fn validar_requisicao_interna(State(estado): State<EstadoAplicacao>, requi
         match identidades.registrar_sessao(&token, &dados_token).await {
             Ok(true) => {}
             Ok(false) => return resposta_erro(StatusCode::UNAUTHORIZED, "sessao_revogada", "A sessao do token foi revogada ou expirou"),
-            Err(_) => return resposta_erro(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "cofre_indisponivel",
-                "Nao foi possivel registrar a sessao de identidade",
-            ),
+            Err(_) => {
+                return resposta_erro(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "cofre_indisponivel",
+                    "Nao foi possivel registrar a sessao de identidade",
+                );
+            }
         }
     }
 

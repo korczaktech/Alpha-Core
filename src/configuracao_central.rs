@@ -8,8 +8,8 @@ use chacha20poly1305::{
 };
 use ed25519_dalek::VerifyingKey;
 use http::HeaderValue;
-use mongodb::bson::doc;
 use mongodb::Client;
+use mongodb::bson::doc;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -45,8 +45,11 @@ struct DocumentoConfiguracaoCentral {
 pub async fn carregar_ou_migrar(cliente: &Client, configuracao: &mut Configuracao) -> Result<(), String> {
     let banco = cliente.database(&configuracao.mongodb_banco);
     let colecao = banco.collection::<DocumentoConfiguracaoCentral>("configuracao_sistema");
-    let mut documento = match colecao.find_one(doc! { "_id": "principal" }).await
-        .map_err(|erro| format!("Falha ao consultar configuracao central no MongoDB: {erro}"))? {
+    let mut documento = match colecao
+        .find_one(doc! { "_id": "principal" })
+        .await
+        .map_err(|erro| format!("Falha ao consultar configuracao central no MongoDB: {erro}"))?
+    {
         Some(documento) => documento,
         None => {
             let segredo = if configuracao.segredo_token.len() >= 32 {
@@ -57,9 +60,16 @@ pub async fn carregar_ou_migrar(cliente: &Client, configuracao: &mut Configuraca
                 bytes[16..].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
                 bytes.to_vec()
             };
-            let chaves_aplicativos = configuracao.chaves_aplicativos.iter().map(|(app, chaves)| {
-                (app.clone(), chaves.iter().map(|(id, chave)| (id.clone(), STANDARD.encode(chave.to_bytes()))).collect())
-            }).collect();
+            let chaves_aplicativos = configuracao
+                .chaves_aplicativos
+                .iter()
+                .map(|(app, chaves)| {
+                    (
+                        app.clone(),
+                        chaves.iter().map(|(id, chave)| (id.clone(), STANDARD.encode(chave.to_bytes()))).collect(),
+                    )
+                })
+                .collect();
             let mut versoes_aplicativos = configuracao.versoes_aplicativos.clone();
             if versoes_aplicativos.is_empty() {
                 versoes_aplicativos.insert("alpha-admin".to_owned(), vec!["1.0.0".to_owned()]);
@@ -73,7 +83,11 @@ pub async fn carregar_ou_migrar(cliente: &Client, configuracao: &mut Configuraca
                 confiar_ip_encaminhado: configuracao.confiar_ip_encaminhado,
                 versoes_aplicativos,
                 chaves_aplicativos,
-                origens_permitidas: configuracao.origens_permitidas.iter().filter_map(|origem| origem.to_str().ok().map(str::to_owned)).collect(),
+                origens_permitidas: configuracao
+                    .origens_permitidas
+                    .iter()
+                    .filter_map(|origem| origem.to_str().ok().map(str::to_owned))
+                    .collect(),
                 limite_por_ip: configuracao.limite_por_ip,
                 limite_por_conta: configuracao.limite_por_conta,
                 janela_limite_segundos: configuracao.janela_limite_segundos,
@@ -88,7 +102,9 @@ pub async fn carregar_ou_migrar(cliente: &Client, configuracao: &mut Configuraca
             };
             match colecao.insert_one(documento.clone()).await {
                 Ok(_) => documento,
-                Err(erro) if erro.to_string().contains("E11000") => colecao.find_one(doc! { "_id": "principal" }).await
+                Err(erro) if erro.to_string().contains("E11000") => colecao
+                    .find_one(doc! { "_id": "principal" })
+                    .await
                     .map_err(|falha| format!("Falha ao recuperar configuracao central concorrente: {falha}"))?
                     .ok_or_else(|| "Configuracao central nao foi criada".to_owned())?,
                 Err(erro) => return Err(format!("Falha ao migrar configuracao para MongoDB: {erro}")),
@@ -103,13 +119,17 @@ pub async fn carregar_ou_migrar(cliente: &Client, configuracao: &mut Configuraca
     let segredo = if let Some(cifrado) = documento.segredo_jwt_cifrado_base64.as_deref() {
         decifrar_segredo(cifrado, &configuracao.mongodb_uri)?
     } else if let Some(legado) = documento.segredo_jwt_base64.as_deref() {
-        let segredo = STANDARD.decode(legado)
+        let segredo = STANDARD
+            .decode(legado)
             .map_err(|_| "Segredo JWT legado no MongoDB possui Base64 invalido".to_owned())?;
         let cifrado = cifrar_segredo(&segredo, &configuracao.mongodb_uri)?;
-        colecao.update_one(
-            doc! { "_id": "principal", "segredo_jwt_base64": legado },
-            doc! { "$set": { "segredo_jwt_cifrado_base64": cifrado.clone() }, "$unset": { "segredo_jwt_base64": "" } },
-        ).await.map_err(|erro| format!("Falha ao cifrar segredo JWT legado no MongoDB: {erro}"))?;
+        colecao
+            .update_one(
+                doc! { "_id": "principal", "segredo_jwt_base64": legado },
+                doc! { "$set": { "segredo_jwt_cifrado_base64": cifrado.clone() }, "$unset": { "segredo_jwt_base64": "" } },
+            )
+            .await
+            .map_err(|erro| format!("Falha ao cifrar segredo JWT legado no MongoDB: {erro}"))?;
         documento.segredo_jwt_cifrado_base64 = Some(cifrado);
         documento.segredo_jwt_base64 = None;
         segredo
@@ -126,12 +146,16 @@ pub async fn carregar_ou_migrar(cliente: &Client, configuracao: &mut Configuraca
     configuracao.confiar_ip_encaminhado = documento.confiar_ip_encaminhado;
     configuracao.versoes_aplicativos = documento.versoes_aplicativos;
     configuracao.chaves_aplicativos = decodificar_chaves(documento.chaves_aplicativos)?;
-    configuracao.origens_permitidas = documento.origens_permitidas.into_iter().map(|origem| {
-        if !origem.starts_with("https://") && !origem.starts_with("http://") {
-            return Err(format!("Origem CORS invalida na configuracao central: {origem}"));
-        }
-        HeaderValue::from_str(&origem).map_err(|erro| format!("Origem CORS invalida na configuracao central: {erro}"))
-    }).collect::<Result<Vec<_>, _>>()?;
+    configuracao.origens_permitidas = documento
+        .origens_permitidas
+        .into_iter()
+        .map(|origem| {
+            if !origem.starts_with("https://") && !origem.starts_with("http://") {
+                return Err(format!("Origem CORS invalida na configuracao central: {origem}"));
+            }
+            HeaderValue::from_str(&origem).map_err(|erro| format!("Origem CORS invalida na configuracao central: {erro}"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     configuracao.limite_por_ip = documento.limite_por_ip;
     configuracao.limite_por_conta = documento.limite_por_conta;
     configuracao.janela_limite_segundos = documento.janela_limite_segundos;
@@ -158,29 +182,28 @@ fn chave_cifragem(uri_mongodb: &str) -> [u8; 32] {
 
 fn cifrar_segredo(segredo: &[u8], uri_mongodb: &str) -> Result<String, String> {
     let chave = chave_cifragem(uri_mongodb);
-    let cifra = ChaCha20Poly1305::new_from_slice(&chave)
-        .map_err(|_| "Nao foi possivel inicializar cifra do segredo JWT".to_owned())?;
+    let cifra = ChaCha20Poly1305::new_from_slice(&chave).map_err(|_| "Nao foi possivel inicializar cifra do segredo JWT".to_owned())?;
     let uuid = uuid::Uuid::new_v4();
     let nonce_bytes = &uuid.as_bytes()[..12];
     let nonce = Nonce::from_slice(nonce_bytes);
-    let cifrado = cifra.encrypt(nonce, segredo)
-        .map_err(|_| "Nao foi possivel cifrar segredo JWT".to_owned())?;
+    let cifrado = cifra.encrypt(nonce, segredo).map_err(|_| "Nao foi possivel cifrar segredo JWT".to_owned())?;
     let mut pacote = nonce_bytes.to_vec();
     pacote.extend_from_slice(&cifrado);
     Ok(STANDARD.encode(pacote))
 }
 
 fn decifrar_segredo(pacote_base64: &str, uri_mongodb: &str) -> Result<Vec<u8>, String> {
-    let pacote = STANDARD.decode(pacote_base64)
+    let pacote = STANDARD
+        .decode(pacote_base64)
         .map_err(|_| "Segredo JWT cifrado no MongoDB possui Base64 invalido".to_owned())?;
     if pacote.len() < 12 + 16 {
         return Err("Pacote cifrado do segredo JWT esta truncado".to_owned());
     }
     let chave = chave_cifragem(uri_mongodb);
-    let cifra = ChaCha20Poly1305::new_from_slice(&chave)
-        .map_err(|_| "Nao foi possivel inicializar cifra do segredo JWT".to_owned())?;
+    let cifra = ChaCha20Poly1305::new_from_slice(&chave).map_err(|_| "Nao foi possivel inicializar cifra do segredo JWT".to_owned())?;
     let nonce = Nonce::from_slice(&pacote[..12]);
-    cifra.decrypt(nonce, &pacote[12..])
+    cifra
+        .decrypt(nonce, &pacote[12..])
         .map_err(|_| "Nao foi possivel decifrar segredo JWT; verifique a credencial de conexao MongoDB".to_owned())
 }
 
@@ -189,8 +212,12 @@ fn decodificar_chaves(origem: HashMap<String, HashMap<String, String>>) -> Resul
     for (aplicativo, chaves) in origem {
         let mut validas = HashMap::new();
         for (identificador, codificada) in chaves {
-            let bytes = STANDARD.decode(codificada).map_err(|_| format!("Chave publica invalida no MongoDB: {aplicativo}/{identificador}"))?;
-            let bytes: [u8; 32] = bytes.try_into().map_err(|_| format!("Chave publica com tamanho invalido: {aplicativo}/{identificador}"))?;
+            let bytes = STANDARD
+                .decode(codificada)
+                .map_err(|_| format!("Chave publica invalida no MongoDB: {aplicativo}/{identificador}"))?;
+            let bytes: [u8; 32] = bytes
+                .try_into()
+                .map_err(|_| format!("Chave publica com tamanho invalido: {aplicativo}/{identificador}"))?;
             let chave = VerifyingKey::from_bytes(&bytes).map_err(|_| format!("Chave Ed25519 invalida: {aplicativo}/{identificador}"))?;
             validas.insert(identificador, chave);
         }
@@ -199,7 +226,6 @@ fn decodificar_chaves(origem: HashMap<String, HashMap<String, String>>) -> Resul
     Ok(aplicativos)
 }
 
- 
 #[cfg(test)]
 mod testes {
     use super::*;

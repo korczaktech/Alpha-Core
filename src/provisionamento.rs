@@ -33,19 +33,24 @@ pub async fn gerar_credencial_recuperacao() -> Result<(), String> {
     let _ = dotenvy::dotenv();
     let uri = std::env::var("MONGODB_URI").map_err(|_| "MONGODB_URI precisa apontar para o cluster KOS".to_owned())?;
     let banco = std::env::var("MONGODB_BANCO").unwrap_or_else(|_| "Alphacore".to_owned());
-    let cliente = mongodb::Client::with_uri_str(&uri).await.map_err(|erro| format!("Falha ao conectar ao MongoDB: {erro}"))?;
+    let cliente = mongodb::Client::with_uri_str(&uri)
+        .await
+        .map_err(|erro| format!("Falha ao conectar ao MongoDB: {erro}"))?;
     let mut segredo = Uuid::new_v4().simple().to_string();
     segredo.push_str(&Uuid::new_v4().simple().to_string());
     let hash = hex::encode(Sha256::digest(segredo.as_bytes()));
     let agora = mongodb::bson::DateTime::now();
     let expiracao = mongodb::bson::DateTime::from_millis(agora.timestamp_millis().saturating_add(30 * 24 * 60 * 60 * 1000));
     let colecao = cliente.database(&banco).collection::<mongodb::bson::Document>("identidades_recuperacoes");
-    colecao.insert_one(mongodb::bson::doc! {
-        "_id": hash,
-        "estado": "disponivel",
-        "criada_em": agora,
-        "expira_em_data": expiracao
-    }).await.map_err(|erro| format!("Falha ao registrar credencial no MongoDB: {erro}"))?;
+    colecao
+        .insert_one(mongodb::bson::doc! {
+            "_id": hash,
+            "estado": "disponivel",
+            "criada_em": agora,
+            "expira_em_data": expiracao
+        })
+        .await
+        .map_err(|erro| format!("Falha ao registrar credencial no MongoDB: {erro}"))?;
     let expira_em_unix = (expiracao.timestamp_millis() / 1000) as u64;
     println!("{}", serde_json::json!({ "credencial_recuperacao": segredo, "expira_em_unix": expira_em_unix }));
     eprintln!("ATENCAO: a credencial foi armazenada somente como hash no MongoDB. Copie-a para um gerenciador seguro; ela sera aceita uma unica vez.");
