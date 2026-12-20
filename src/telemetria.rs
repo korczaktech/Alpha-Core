@@ -544,7 +544,11 @@ impl ServicoTelemetria {
         Ok(resultados)
     }
 
-    pub async fn consultar_saude(&self, versao: &str, aplicativos_configurados: Vec<String>) -> Result<SaudePrivada, String> {
+    pub async fn consultar_saude(
+        &self,
+        versao: &str,
+        aplicativos_configurados: &HashMap<String, Vec<String>>,
+    ) -> Result<SaudePrivada, String> {
         let consultado_em = agora();
         let mongodb_ok = self.cliente.database("admin").run_command(doc! { "ping": 1 }).await.is_ok();
         let (mut aplicativos, heartbeat_ok) = match self.consultar_aplicativos().await {
@@ -552,26 +556,46 @@ impl ServicoTelemetria {
             Err(_) if !mongodb_ok => (Vec::new(), false),
             Err(erro) => return Err(erro),
         };
-        for aplicativo in aplicativos_configurados {
-            if !aplicativos.iter().any(|item| item.aplicativo == aplicativo) {
+
+        for aplicativo in &mut aplicativos {
+            if let Some(versoes_permitidas) = aplicativos_configurados.get(&aplicativo.aplicativo) {
+                aplicar_estado_versao(aplicativo, versoes_permitidas);
+            }
+        }
+
+        for aplicativo in aplicativos_configurados.keys() {
+            if !aplicativos.iter().any(|item| item.aplicativo == *aplicativo) {
                 aplicativos.push(EstadoAplicativo {
-                    aplicativo,
+                    aplicativo: aplicativo.clone(),
                     versao: String::new(),
                     ultimo_sinal: 0,
                     estado: "sem_sinal".to_owned(),
                 });
             }
         }
+
         aplicativos.sort_by(|a, b| a.aplicativo.cmp(&b.aplicativo));
+        let aplicativos_ok = aplicativos.iter().all(|item| item.estado == "operacional");
         Ok(SaudePrivada {
             servico: "alpha-core".to_owned(),
-            estado: if mongodb_ok && heartbeat_ok { "operacional" } else { "degradado" }.to_owned(),
+            estado: if mongodb_ok && heartbeat_ok && aplicativos_ok {
+                "operacional"
+            } else {
+                "degradado"
+            }
+            .to_owned(),
             versao: versao.to_owned(),
             mongodb: if mongodb_ok { "operacional" } else { "indisponivel" }.to_owned(),
             iniciado_em: self.iniciado_em,
             consultado_em,
             aplicativos,
         })
+    }
+}
+
+fn aplicar_estado_versao(aplicativo: &mut EstadoAplicativo, versoes_permitidas: &[String]) {
+    if !versoes_permitidas.iter().any(|versao| versao == &aplicativo.versao) {
+        aplicativo.estado = "desatualizado".to_owned();
     }
 }
 
@@ -702,6 +726,30 @@ mod testes {
         assert_eq!(aplicativos[0].estado, "operacional");
 
         cliente.database(&banco_nome).drop().await.unwrap();
+    }
+
+    #[test]
+    fn identifica_aplicativo_com_versao_fora_da_politica() {
+        let mut aplicativo = EstadoAplicativo {
+            aplicativo: "acta".to_owned(),
+            versao: "1.0.0".to_owned(),
+            ultimo_sinal: 100,
+            estado: "operacional".to_owned(),
+        };
+        aplicar_estado_versao(&mut aplicativo, &["2.0.0".to_owned()]);
+        assert_eq!(aplicativo.estado, "desatualizado");
+    }
+
+    #[test]
+    fn preserva_aplicativo_com_versao_autorizada() {
+        let mut aplicativo = EstadoAplicativo {
+            aplicativo: "acta".to_owned(),
+            versao: "2.0.0".to_owned(),
+            ultimo_sinal: 100,
+            estado: "operacional".to_owned(),
+        };
+        aplicar_estado_versao(&mut aplicativo, &["2.0.0".to_owned()]);
+        assert_eq!(aplicativo.estado, "operacional");
     }
 
     #[test]
