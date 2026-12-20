@@ -69,14 +69,14 @@ Os valores do arquivo de exemplo sao ilustrativos e precisam ser substituidos an
 | POST | /api/v1/privado/identidades/chaves/revogar | Revoga chave publica (fundador) |
 | POST | /api/v1/privado/identidades/chaves/consultar | Consulta chaves (fundador) |
 | POST | /api/v1/privado/identidades/tokens/revogar | Revoga token por jti (fundador) |
-| POST | /api/v1/identidades/recuperar-fundador | Recupera acesso e rotaciona a chave do fundador usando credencial de uso único do MongoDB |
+| POST | /api/v1/identidades/login | Autentica fundador com assinatura Ed25519 e cria sessao JWT persistida por hash no MongoDB |\n| POST | /api/v1/identidades/recuperar-fundador | Recupera acesso e rotaciona a chave do fundador usando credencial de uso unico do MongoDB |
 | GET | /api/v1/identidades/chave-servidor | Publica chave de verificacao do servidor (desativada nesta versão) |
 | GET | /api/v1/identidades/criptografia | Informa perfil criptografico |
 
 ## Seguranca
 
 - Todas as rotas autenticadas de aplicativos passam pelo Gateway; health e descoberta criptografica sao publicas, enquanto a recuperacao do fundador exige credencial de uso unico do MongoDB.
-- O token precisa corresponder ao aplicativo informado e possuir permissao especifica.
+- O token precisa corresponder ao aplicativo informado e possuir permissao especifica.\n- O login administrativo nao usa senha: exige assinatura Ed25519 por chave ativa vinculada ao sujeito fundador no MongoDB.\n- O JWT emitido e devolvido ao dispositivo, mas o MongoDB armazena somente SHA-256 do token, `jti`, validade e estado da sessao.
 - A versao precisa estar explicitamente permitida.
 - A requisicao precisa ser assinada com chave privada Ed25519 correspondente a uma chave publica cadastrada.
 - Assinaturas antigas e nonces repetidos sao recusados.
@@ -101,7 +101,7 @@ Cada instalacao deve usar sua propria chave privada protegida pelo sistema opera
 ## Documentacao
 
 - docs/ARCHITECTURE.md
-- docs/ENVIRONMENT.md
+- docs/ENVIRONMENT.md\n- docs/LOGIN.md
 - docs/PHASE-0.md
 - docs/FASE-1.md
 - docs/FASE-2.md
