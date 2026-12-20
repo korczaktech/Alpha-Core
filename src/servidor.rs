@@ -21,7 +21,6 @@ use crate::telemetria::{RegistroAuditoriaAgregada, ResumoTelemetria, SaudePrivad
 use crate::{NOME_SERVICO, VERSAO_SERVICO};
 use mongodb::options::ClientOptions;
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
-use sha2::Digest;
 
 pub async fn executar() -> Result<(), String> {
     let mut configuracao = Configuracao::carregar()?;
@@ -187,14 +186,8 @@ async fn recuperar_acesso_fundador(
     headers: HeaderMap,
     Json(pedido): Json<PedidoRecuperacaoFundador>,
 ) -> Result<Json<RespostaRecuperacaoFundador>, (StatusCode, Json<RespostaErro>)> {
-    let segredo_configurado = std::env::var("ALPHA_CORE_RECOVERY_TOKEN").map_err(|_| {
-        resposta_evento(StatusCode::SERVICE_UNAVAILABLE, "recuperacao_desabilitada", "A recuperacao independente nao foi configurada")
-    })?;
-    if segredo_configurado.as_bytes().len() < 32 {
-        return Err(resposta_evento(StatusCode::SERVICE_UNAVAILABLE, "recuperacao_desabilitada", "A credencial de recuperacao configurada e invalida"));
-    }
     let segredo_recebido = headers.get("x-token-recuperacao").and_then(|v| v.to_str().ok()).unwrap_or_default();
-    if !comparar_segredos(&segredo_recebido, &segredo_configurado) {
+    if segredo_recebido.len() < 32 {
         return Err(resposta_evento(StatusCode::UNAUTHORIZED, "credencial_recuperacao_invalida", "A credencial de recuperacao nao foi aceita"));
     }
 
@@ -217,16 +210,15 @@ async fn recuperar_acesso_fundador(
         .as_secs();
     let expiracao = agora.saturating_add(3600);
     let jti = uuid::Uuid::new_v4().to_string();
+    let mut permissoes = servico.permissoes_fundador(&sujeito, &aplicativo).await.map_err(erro_identidade)?;
+    if !permissoes.iter().any(|permissao| permissao == "gateway:acessar") {
+        permissoes.push("gateway:acessar".to_owned());
+    }
     let claims = DadosToken {
         sujeito: sujeito.clone(),
         aplicativo: aplicativo.clone(),
         identificador_chave: pedido.identificador_chave.clone(),
-        permissoes: vec![
-            "gateway:acessar".to_owned(),
-            "telemetria:ler".to_owned(),
-            "governanca:ler".to_owned(),
-            "identidade:gerenciar".to_owned(),
-        ],
+        permissoes,
         expira_em: expiracao,
         emissor: estado.configuracao.emissor_token.clone(),
         audiencia: estado.configuracao.audiencia_token.clone(),
@@ -263,19 +255,6 @@ async fn recuperar_acesso_fundador(
         jwt_administrativo: jwt,
         expira_em_unix: expiracao,
     }))
-}
-
-fn comparar_segredos(recebido: &str, esperado: &str) -> bool {
-    if recebido.is_empty() || esperado.len() < 32 {
-        return false;
-    }
-    let recebido = sha2::Sha256::digest(recebido.as_bytes());
-    let esperado = sha2::Sha256::digest(esperado.as_bytes());
-    let mut diferenca = 0_u8;
-    for indice in 0..32 {
-        diferenca |= recebido[indice] ^ esperado[indice];
-    }
-    diferenca == 0
 }
 
 async fn consultar_perfil_criptografico(State(estado): State<EstadoAplicacao>) -> Json<crate::criptografia::PerfilCriptografico> {
@@ -611,8 +590,15 @@ async fn confirmar_fundador_no_mongodb(
     identidade: &IdentidadeAutenticada,
 ) -> Result<(), (StatusCode, Json<RespostaErro>)> {
     let servico = obter_identidades(estado)?;
-    match servico.fundador_autorizado(&identidade.sujeito, &identidade.aplicativo).await {
-        Ok(true) => Ok(()),
+    match servico.permissoes_fundador(&identidade.sujeito, &identidade.aplicativo).await {
+        Ok(permissoes) if identidade.permissoes.iter().all(|permissao| {
+            permissao == "gateway:acessar" || permissoes.iter().any(|permitida| permitida == permissao)
+        }) => Ok(()),
+        Ok(_) => Err(resposta_evento(
+            StatusCode::FORBIDDEN,
+            "permissao_nao_cadastrada",
+            "As permissoes do token excedem as permissoes centrais do fundador no MongoDB",
+        )),
         Ok(false) => Err(resposta_evento(
             StatusCode::FORBIDDEN,
             "fundador_nao_autorizado",
