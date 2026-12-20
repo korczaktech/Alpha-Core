@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: rust-ci-${{ github.ref }}
@@ -22,6 +22,9 @@ jobs:
         with:
           ref: main
 
+      - name: Check web console JavaScript syntax
+        run: node --check website/app.js
+
       - name: Install stable Rust
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -29,18 +32,6 @@ jobs:
 
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
-
-      - name: Format sources and refresh lockfile
-        run: |
-          cargo fmt --all
-          cargo generate-lockfile
-          if ! git diff --quiet; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add -A
-            git commit -m "Formata fontes e atualiza Cargo.lock"
-            git push origin HEAD:main
-          fi
 
       - name: Check formatting
         run: cargo fmt --all -- --check
