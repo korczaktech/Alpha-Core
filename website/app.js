@@ -44,7 +44,6 @@ function connect(){
    if(page==="overview")loadOverview();
    if(page==="telemetry")loadTelemetry();
   if(page==="governance")loadGovernance();
-   if(page==="governance")loadGovernance();
   }catch(error){
    auth=previousAuth;base=previousBase;
    message.textContent="Falha no login: "+error.message;
@@ -77,7 +76,6 @@ function connect(){
    if(page==="overview")loadOverview();
    if(page==="telemetry")loadTelemetry();
   if(page==="governance")loadGovernance();
-   if(page==="governance")loadGovernance();
   }catch(error){
    auth=previousAuth;base=previousBase;
    message.textContent="Falha na recuperação: "+error.message;
@@ -118,6 +116,5 @@ if(auth){
   if(page==="overview")loadOverview();
   if(page==="telemetry")loadTelemetry();
   if(page==="governance")loadGovernance();
-   if(page==="governance")loadGovernance();
  }catch(error){state("Sessão inválida — faça login novamente","fail");}})();
 }else state("Desconectado");
