@@ -3,10 +3,13 @@ use std::time::{Duration, Instant};
 
 use axum::body::{Body, Bytes};
 use axum::extract::{ConnectInfo, Extension, Path, State};
-use axum::http::{HeaderMap, HeaderName, Method, Request, StatusCode, header::{AUTHORIZATION, CONTENT_TYPE}};
+use axum::http::{
+    HeaderMap, HeaderName, Method, Request, StatusCode,
+    header::{AUTHORIZATION, CONTENT_TYPE},
+};
 use axum::middleware::{self, Next};
-use axum::routing::{get, post};
 use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use tower_http::cors::{AllowOrigin, CorsLayer};
@@ -198,11 +201,7 @@ struct RespostaLoginFundador {
     expira_em_unix: u64,
 }
 
-async fn proteger_rotas_identidade(
-    State(estado): State<EstadoAplicacao>,
-    requisicao: Request<Body>,
-    proxima: Next,
-) -> Response {
+async fn proteger_rotas_identidade(State(estado): State<EstadoAplicacao>, requisicao: Request<Body>, proxima: Next) -> Response {
     let inicio = Instant::now();
     let metodo = requisicao.method().as_str().to_owned();
     let caminho = requisicao.uri().path().to_owned();
@@ -215,11 +214,7 @@ async fn proteger_rotas_identidade(
         .unwrap_or_else(|| "origem-desconhecida".to_owned());
     let janela = Duration::from_secs(estado.configuracao.janela_limite_segundos);
 
-    let resposta = if estado
-        .limitador
-        .permitir(format!("ip:{ip}"), estado.configuracao.limite_por_ip, janela)
-        .await
-    {
+    let resposta = if estado.limitador.permitir(format!("ip:{ip}"), estado.configuracao.limite_por_ip, janela).await {
         proxima.run(requisicao).await
     } else {
         resposta_evento(
@@ -256,9 +251,8 @@ async fn autenticar_fundador(
         ));
     }
 
-    let aplicativo = ler_cabecalho(&headers, "x-aplicativo").ok_or_else(|| {
-        resposta_evento(StatusCode::BAD_REQUEST, "cabecalho_obrigatorio", "Informe x-aplicativo")
-    })?;
+    let aplicativo =
+        ler_cabecalho(&headers, "x-aplicativo").ok_or_else(|| resposta_evento(StatusCode::BAD_REQUEST, "cabecalho_obrigatorio", "Informe x-aplicativo"))?;
     if aplicativo != estado.configuracao.aplicativo_administrativo {
         return Err(resposta_evento(
             StatusCode::FORBIDDEN,
@@ -267,11 +261,14 @@ async fn autenticar_fundador(
         ));
     }
 
-    let versao = ler_cabecalho(&headers, "x-versao-aplicativo").ok_or_else(|| {
-        resposta_evento(StatusCode::BAD_REQUEST, "cabecalho_obrigatorio", "Informe x-versao-aplicativo")
-    })?;
+    let versao = ler_cabecalho(&headers, "x-versao-aplicativo")
+        .ok_or_else(|| resposta_evento(StatusCode::BAD_REQUEST, "cabecalho_obrigatorio", "Informe x-versao-aplicativo"))?;
     let versoes_permitidas = estado.configuracao.versoes_aplicativos.get(&aplicativo).ok_or_else(|| {
-        resposta_evento(StatusCode::FORBIDDEN, "aplicativo_nao_reconhecido", "O aplicativo nao esta cadastrado no Alpha Core")
+        resposta_evento(
+            StatusCode::FORBIDDEN,
+            "aplicativo_nao_reconhecido",
+            "O aplicativo nao esta cadastrado no Alpha Core",
+        )
     })?;
     if !versao_permitida(versoes_permitidas, &versao) {
         return Err(resposta_evento(
@@ -281,14 +278,12 @@ async fn autenticar_fundador(
         ));
     }
 
-    let identificador_chave = ler_cabecalho(&headers, "x-chave-id").ok_or_else(|| {
-        resposta_evento(StatusCode::BAD_REQUEST, "cabecalho_obrigatorio", "Informe x-chave-id")
-    })?;
+    let identificador_chave =
+        ler_cabecalho(&headers, "x-chave-id").ok_or_else(|| resposta_evento(StatusCode::BAD_REQUEST, "cabecalho_obrigatorio", "Informe x-chave-id"))?;
     validar_identificador(&identificador_chave, "identificador_chave").map_err(|erro| erro_identidade(erro))?;
 
-    let data_texto = ler_cabecalho(&headers, "x-data-assinatura").ok_or_else(|| {
-        resposta_evento(StatusCode::BAD_REQUEST, "cabecalho_obrigatorio", "Informe x-data-assinatura")
-    })?;
+    let data_texto = ler_cabecalho(&headers, "x-data-assinatura")
+        .ok_or_else(|| resposta_evento(StatusCode::BAD_REQUEST, "cabecalho_obrigatorio", "Informe x-data-assinatura"))?;
     let data = data_texto.parse::<i64>().map_err(|_| {
         resposta_evento(
             StatusCode::BAD_REQUEST,
@@ -298,7 +293,13 @@ async fn autenticar_fundador(
     })?;
     let agora = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_err(|_| resposta_evento(StatusCode::INTERNAL_SERVER_ERROR, "relogio_indisponivel", "Nao foi possivel obter o horario do servidor"))?
+        .map_err(|_| {
+            resposta_evento(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "relogio_indisponivel",
+                "Nao foi possivel obter o horario do servidor",
+            )
+        })?
         .as_secs() as i64;
     if !data_dentro_da_validade(data, agora, estado.configuracao.tolerancia_assinatura_segundos) {
         return Err(resposta_evento(
@@ -308,11 +309,11 @@ async fn autenticar_fundador(
         ));
     }
 
-    let nonce = ler_cabecalho(&headers, "x-nonce").ok_or_else(|| {
-        resposta_evento(StatusCode::BAD_REQUEST, "cabecalho_obrigatorio", "Informe x-nonce")
-    })?;
+    let nonce = ler_cabecalho(&headers, "x-nonce").ok_or_else(|| resposta_evento(StatusCode::BAD_REQUEST, "cabecalho_obrigatorio", "Informe x-nonce"))?;
     if !(16..=128).contains(&nonce.len())
-        || !nonce.bytes().all(|caractere| caractere.is_ascii_alphanumeric() || caractere == b'-' || caractere == b'_')
+        || !nonce
+            .bytes()
+            .all(|caractere| caractere.is_ascii_alphanumeric() || caractere == b'-' || caractere == b'_')
     {
         return Err(resposta_evento(
             StatusCode::BAD_REQUEST,
@@ -321,9 +322,8 @@ async fn autenticar_fundador(
         ));
     }
 
-    let assinatura = ler_cabecalho(&headers, "x-assinatura").ok_or_else(|| {
-        resposta_evento(StatusCode::BAD_REQUEST, "cabecalho_obrigatorio", "Informe x-assinatura")
-    })?;
+    let assinatura =
+        ler_cabecalho(&headers, "x-assinatura").ok_or_else(|| resposta_evento(StatusCode::BAD_REQUEST, "cabecalho_obrigatorio", "Informe x-assinatura"))?;
     if ler_cabecalho(&headers, "x-versao-assinatura").as_deref() != Some("1") {
         return Err(resposta_evento(
             StatusCode::UPGRADE_REQUIRED,
@@ -332,9 +332,8 @@ async fn autenticar_fundador(
         ));
     }
 
-    let pedido: PedidoLoginFundador = serde_json::from_slice(&corpo).map_err(|_| {
-        resposta_evento(StatusCode::BAD_REQUEST, "json_invalido", "O corpo precisa ser um objeto JSON valido")
-    })?;
+    let pedido: PedidoLoginFundador =
+        serde_json::from_slice(&corpo).map_err(|_| resposta_evento(StatusCode::BAD_REQUEST, "json_invalido", "O corpo precisa ser um objeto JSON valido"))?;
     let servico = obter_identidades(&estado)?;
     let sujeito_da_chave = servico
         .sujeito_da_chave(&aplicativo, &identificador_chave)
@@ -427,7 +426,13 @@ async fn autenticar_fundador(
 
     let agora = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_err(|_| resposta_evento(StatusCode::INTERNAL_SERVER_ERROR, "relogio_indisponivel", "Nao foi possivel obter o horario do servidor"))?
+        .map_err(|_| {
+            resposta_evento(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "relogio_indisponivel",
+                "Nao foi possivel obter o horario do servidor",
+            )
+        })?
         .as_secs();
     let expiracao = agora.saturating_add(3600);
     let claims = DadosToken {
@@ -474,7 +479,6 @@ async fn autenticar_fundador(
         expira_em_unix: expiracao,
     }))
 }
-
 
 #[derive(Debug, Serialize)]
 struct RespostaRecuperacaoFundador {
