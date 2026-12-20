@@ -1,10 +1,12 @@
 use std::net::SocketAddr;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use axum::extract::{Extension, Path, State};
-use axum::http::{HeaderMap, HeaderName, Method, StatusCode, header::AUTHORIZATION};
-use axum::middleware;
+use axum::body::{Body, Bytes};
+use axum::extract::{ConnectInfo, Extension, Path, State};
+use axum::http::{HeaderMap, HeaderName, Method, Request, StatusCode, header::{AUTHORIZATION, CONTENT_TYPE}};
+use axum::middleware::{self, Next};
 use axum::routing::{get, post};
+use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use tower_http::cors::{AllowOrigin, CorsLayer};
@@ -13,9 +15,10 @@ use tracing_subscriber::EnvFilter;
 
 use crate::configuracao::Configuracao;
 use crate::eventos::{EventoRecebido, LimiteConsulta, NovaInscricao, NovoEvento, ResultadoOperacao, ResultadoPublicacao, ServicoEventos};
-use crate::gateway::{EstadoAplicacao, validar_requisicao};
-use crate::identidades::{NovaChavePublica, RevogacaoChave, RevogacaoToken, ServicoIdentidades};
+use crate::gateway::{EstadoAplicacao, ler_cabecalho, validar_requisicao, versao_permitida};
+use crate::identidades::{NovaChavePublica, RevogacaoChave, RevogacaoToken, ServicoIdentidades, validar_identificador};
 use crate::modelos::{DadosToken, IdentidadeAutenticada, RespostaErro, RespostaGateway, RespostaSaude};
+use crate::seguranca::{PartesAssinatura, data_dentro_da_validade, montar_conteudo_assinado, validade_nonce};
 use crate::sincronizacao::{ConsultaDeltas, NovaInscricaoSincronizacao, NovoDelta, ResultadoConsultaDeltas, ResultadoPublicacaoDelta, ServicoSincronizacao};
 use crate::telemetria::{RegistroAuditoriaAgregada, ResumoTelemetria, SaudePrivada, ServicoTelemetria};
 use crate::{NOME_SERVICO, VERSAO_SERVICO};
@@ -144,12 +147,21 @@ fn construir_aplicacao_com_servicos(
         ])
         .max_age(std::time::Duration::from_secs(600));
 
-    Router::new()
+    let rotas_identidade = Router::new()
+        .route("/api/v1/identidades/login", post(autenticar_fundador))
         .route("/api/v1/identidades/recuperar-fundador", post(recuperar_acesso_fundador))
+        .route_layer(middleware::from_fn_with_state(estado_publico.clone(), proteger_rotas_identidade))
+        .with_state(estado_publico.clone());
+
+    let rotas_publicas = Router::new()
         .route("/saude", get(consultar_saude))
         .route("/api/v1/identidades/chave-servidor", get(consultar_chave_publica_servidor))
         .route("/api/v1/identidades/criptografia", get(consultar_perfil_criptografico))
-        .with_state(estado_publico)
+        .with_state(estado_publico);
+
+    Router::new()
+        .merge(rotas_publicas)
+        .merge(rotas_identidade)
         .merge(rotas_protegidas)
         .layer(axum::extract::DefaultBodyLimit::max(tamanho_maximo))
         .layer(cors)
@@ -170,6 +182,299 @@ struct PedidoRecuperacaoFundador {
     chave_publica: String,
     sujeito_fundador: Option<String>,
 }
+#[derive(Debug, Deserialize)]
+struct PedidoLoginFundador {
+    #[serde(default)]
+    sujeito_fundador: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct RespostaLoginFundador {
+    sujeito_fundador: String,
+    aplicativo: String,
+    versao_aplicativo: String,
+    identificador_chave: String,
+    jwt_administrativo: String,
+    expira_em_unix: u64,
+}
+
+async fn proteger_rotas_identidade(
+    State(estado): State<EstadoAplicacao>,
+    requisicao: Request<Body>,
+    proxima: Next,
+) -> Response {
+    let inicio = Instant::now();
+    let metodo = requisicao.method().as_str().to_owned();
+    let caminho = requisicao.uri().path().to_owned();
+    let aplicativo = ler_cabecalho(requisicao.headers(), "x-aplicativo").unwrap_or_else(|| "desconhecido".to_owned());
+    let versao = ler_cabecalho(requisicao.headers(), "x-versao-aplicativo").unwrap_or_else(|| "nao_permitida".to_owned());
+    let ip = requisicao
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ConnectInfo(endereco)| endereco.ip().to_string())
+        .unwrap_or_else(|| "origem-desconhecida".to_owned());
+    let janela = Duration::from_secs(estado.configuracao.janela_limite_segundos);
+
+    let resposta = if estado
+        .limitador
+        .permitir(format!("ip:{ip}"), estado.configuracao.limite_por_ip, janela)
+        .await
+    {
+        proxima.run(requisicao).await
+    } else {
+        resposta_evento(
+            StatusCode::TOO_MANY_REQUESTS,
+            "limite_por_ip",
+            "O limite de requisicoes desta origem foi atingido",
+        )
+        .into_response()
+    };
+
+    if let Some(telemetria) = &estado.telemetria {
+        let latencia = inicio.elapsed().as_micros().min(u128::from(u64::MAX)) as u64;
+        telemetria.registrar_requisicao(&aplicativo, &versao, &metodo, &caminho, resposta.status().as_u16(), latencia);
+    }
+
+    resposta
+}
+
+async fn autenticar_fundador(
+    State(estado): State<EstadoAplicacao>,
+    headers: HeaderMap,
+    corpo: Bytes,
+) -> Result<Json<RespostaLoginFundador>, (StatusCode, Json<RespostaErro>)> {
+    let tipo_conteudo = headers
+        .get(CONTENT_TYPE)
+        .and_then(|valor| valor.to_str().ok())
+        .and_then(|valor| valor.split(';').next())
+        .map(str::trim);
+    if tipo_conteudo.is_none_or(|valor| !valor.eq_ignore_ascii_case("application/json")) {
+        return Err(resposta_evento(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "tipo_de_conteudo_invalido",
+            "O corpo da requisicao precisa usar application/json",
+        ));
+    }
+
+    let aplicativo = ler_cabecalho(&headers, "x-aplicativo").ok_or_else(|| {
+        resposta_evento(StatusCode::BAD_REQUEST, "cabecalho_obrigatorio", "Informe x-aplicativo")
+    })?;
+    if aplicativo != estado.configuracao.aplicativo_administrativo {
+        return Err(resposta_evento(
+            StatusCode::FORBIDDEN,
+            "aplicativo_nao_autorizado",
+            "O login por chave de fundador e restrito ao aplicativo administrativo",
+        ));
+    }
+
+    let versao = ler_cabecalho(&headers, "x-versao-aplicativo").ok_or_else(|| {
+        resposta_evento(StatusCode::BAD_REQUEST, "cabecalho_obrigatorio", "Informe x-versao-aplicativo")
+    })?;
+    let versoes_permitidas = estado.configuracao.versoes_aplicativos.get(&aplicativo).ok_or_else(|| {
+        resposta_evento(StatusCode::FORBIDDEN, "aplicativo_nao_reconhecido", "O aplicativo nao esta cadastrado no Alpha Core")
+    })?;
+    if !versao_permitida(versoes_permitidas, &versao) {
+        return Err(resposta_evento(
+            StatusCode::UPGRADE_REQUIRED,
+            "versao_bloqueada",
+            "Esta versao do aplicativo nao esta autorizada. Atualize o aplicativo.",
+        ));
+    }
+
+    let identificador_chave = ler_cabecalho(&headers, "x-chave-id").ok_or_else(|| {
+        resposta_evento(StatusCode::BAD_REQUEST, "cabecalho_obrigatorio", "Informe x-chave-id")
+    })?;
+    validar_identificador(&identificador_chave, "identificador_chave").map_err(|erro| erro_identidade(erro))?;
+
+    let data_texto = ler_cabecalho(&headers, "x-data-assinatura").ok_or_else(|| {
+        resposta_evento(StatusCode::BAD_REQUEST, "cabecalho_obrigatorio", "Informe x-data-assinatura")
+    })?;
+    let data = data_texto.parse::<i64>().map_err(|_| {
+        resposta_evento(
+            StatusCode::BAD_REQUEST,
+            "data_assinatura_invalida",
+            "A data da assinatura precisa ser um horario Unix em segundos",
+        )
+    })?;
+    let agora = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| resposta_evento(StatusCode::INTERNAL_SERVER_ERROR, "relogio_indisponivel", "Nao foi possivel obter o horario do servidor"))?
+        .as_secs() as i64;
+    if !data_dentro_da_validade(data, agora, estado.configuracao.tolerancia_assinatura_segundos) {
+        return Err(resposta_evento(
+            StatusCode::UNAUTHORIZED,
+            "assinatura_fora_da_validade",
+            "A assinatura esta fora da janela de tempo permitida",
+        ));
+    }
+
+    let nonce = ler_cabecalho(&headers, "x-nonce").ok_or_else(|| {
+        resposta_evento(StatusCode::BAD_REQUEST, "cabecalho_obrigatorio", "Informe x-nonce")
+    })?;
+    if !(16..=128).contains(&nonce.len())
+        || !nonce.bytes().all(|caractere| caractere.is_ascii_alphanumeric() || caractere == b'-' || caractere == b'_')
+    {
+        return Err(resposta_evento(
+            StatusCode::BAD_REQUEST,
+            "nonce_invalido",
+            "O identificador unico da requisicao possui formato invalido",
+        ));
+    }
+
+    let assinatura = ler_cabecalho(&headers, "x-assinatura").ok_or_else(|| {
+        resposta_evento(StatusCode::BAD_REQUEST, "cabecalho_obrigatorio", "Informe x-assinatura")
+    })?;
+    if ler_cabecalho(&headers, "x-versao-assinatura").as_deref() != Some("1") {
+        return Err(resposta_evento(
+            StatusCode::UPGRADE_REQUIRED,
+            "versao_assinatura_incompativel",
+            "O login exige o protocolo de assinatura versao 1",
+        ));
+    }
+
+    let pedido: PedidoLoginFundador = serde_json::from_slice(&corpo).map_err(|_| {
+        resposta_evento(StatusCode::BAD_REQUEST, "json_invalido", "O corpo precisa ser um objeto JSON valido")
+    })?;
+    let servico = obter_identidades(&estado)?;
+    let sujeito_da_chave = servico
+        .sujeito_da_chave(&aplicativo, &identificador_chave)
+        .await
+        .map_err(erro_identidade)?
+        .ok_or_else(|| {
+            resposta_evento(
+                StatusCode::FORBIDDEN,
+                "chave_sem_proprietario",
+                "A chave nao esta vinculada a um fundador ativo; use a recuperacao para registrar uma chave vinculada",
+            )
+        })?;
+    let sujeito = match pedido.sujeito_fundador {
+        Some(sujeito) if sujeito == sujeito_da_chave => sujeito,
+        Some(_) => {
+            return Err(resposta_evento(
+                StatusCode::FORBIDDEN,
+                "fundador_nao_autorizado",
+                "O sujeito informado nao corresponde ao proprietario da chave",
+            ));
+        }
+        None => sujeito_da_chave,
+    };
+
+    let partes_assinatura = PartesAssinatura {
+        metodo: "POST",
+        caminho: "/api/v1/identidades/login",
+        aplicativo: &aplicativo,
+        versao: &versao,
+        identificador_chave: &identificador_chave,
+        data: &data_texto,
+        nonce: &nonce,
+        token: "",
+    };
+    let conteudo_assinado = montar_conteudo_assinado(partes_assinatura, &corpo);
+    servico
+        .validar_assinatura(&aplicativo, &identificador_chave, &assinatura, &conteudo_assinado)
+        .await
+        .map_err(|_| {
+            resposta_evento(
+                StatusCode::UNAUTHORIZED,
+                "assinatura_invalida",
+                "A assinatura digital da requisicao nao foi aceita",
+            )
+        })?;
+
+    let validade = validade_nonce(estado.configuracao.tolerancia_assinatura_segundos);
+    let nonce_novo = servico
+        .registrar_nonce(&aplicativo, &identificador_chave, &nonce, validade)
+        .await
+        .map_err(|_| {
+            resposta_evento(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "cofre_indisponivel",
+                "Nao foi possivel validar a unicidade da requisicao",
+            )
+        })?;
+    if !nonce_novo {
+        return Err(resposta_evento(
+            StatusCode::CONFLICT,
+            "requisicao_repetida",
+            "Esta requisicao ja foi recebida anteriormente",
+        ));
+    }
+
+    if !estado
+        .limitador
+        .permitir(
+            format!("chave:{aplicativo}:{identificador_chave}"),
+            estado.configuracao.limite_por_conta,
+            Duration::from_secs(estado.configuracao.janela_limite_segundos),
+        )
+        .await
+    {
+        return Err(resposta_evento(
+            StatusCode::TOO_MANY_REQUESTS,
+            "limite_por_chave",
+            "O limite de autenticacoes desta chave foi atingido",
+        ));
+    }
+
+    let permissoes = servico.permissoes_fundador(&sujeito, &aplicativo).await.map_err(erro_identidade)?;
+    if !permissoes.iter().any(|permissao| permissao == "gateway:acessar") {
+        return Err(resposta_evento(
+            StatusCode::FORBIDDEN,
+            "permissao_insuficiente",
+            "O fundador nao possui permissao para acessar o gateway",
+        ));
+    }
+
+    let agora = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| resposta_evento(StatusCode::INTERNAL_SERVER_ERROR, "relogio_indisponivel", "Nao foi possivel obter o horario do servidor"))?
+        .as_secs();
+    let expiracao = agora.saturating_add(3600);
+    let claims = DadosToken {
+        sujeito: sujeito.clone(),
+        aplicativo: aplicativo.clone(),
+        identificador_chave: identificador_chave.clone(),
+        permissoes,
+        expira_em: expiracao,
+        emissor: estado.configuracao.emissor_token.clone(),
+        audiencia: estado.configuracao.audiencia_token.clone(),
+        plano: Some("fundador".to_owned()),
+        identificador_token: Some(uuid::Uuid::new_v4().to_string()),
+    };
+    let jwt = encode(
+        &Header::new(Algorithm::HS256),
+        &claims,
+        &EncodingKey::from_secret(&estado.configuracao.segredo_token),
+    )
+    .map_err(|_| resposta_evento(StatusCode::INTERNAL_SERVER_ERROR, "falha_emissao_token", "Nao foi possivel emitir o token"))?;
+
+    match servico.registrar_sessao(&jwt, &claims).await {
+        Ok(true) => {}
+        _ => {
+            return Err(resposta_evento(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "sessao_nao_registrada",
+                "Nao foi possivel registrar a sessao no MongoDB",
+            ));
+        }
+    }
+    if let Err(erro) = servico
+        .registrar_auditoria("login_fundador", &sujeito, &format!("{aplicativo}:{identificador_chave}"))
+        .await
+    {
+        tracing::error!(erro = %erro, "Falha ao registrar auditoria de login do fundador");
+    }
+
+    Ok(Json(RespostaLoginFundador {
+        sujeito_fundador: sujeito,
+        aplicativo,
+        versao_aplicativo: versao,
+        identificador_chave,
+        jwt_administrativo: jwt,
+        expira_em_unix: expiracao,
+    }))
+}
+
 
 #[derive(Debug, Serialize)]
 struct RespostaRecuperacaoFundador {
@@ -275,6 +580,7 @@ async fn recuperar_acesso_fundador(
             crate::identidades::NovaChavePublica {
                 aplicativo: aplicativo.clone(),
                 identificador: pedido.identificador_chave.clone(),
+                sujeito: Some(sujeito.clone()),
                 chave_publica: pedido.chave_publica,
             },
         )
