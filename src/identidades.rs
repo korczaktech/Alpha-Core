@@ -27,6 +27,8 @@ struct DocumentoChave {
     id: String,
     aplicativo: String,
     identificador: String,
+    #[serde(default)]
+    sujeito: Option<String>,
     chave_publica: String,
     estado: String,
     criada_em: DateTime,
@@ -97,6 +99,7 @@ struct DocumentoRevogacao {
 pub struct ChavePublicaRegistrada {
     pub aplicativo: String,
     pub identificador: String,
+    pub sujeito: Option<String>,
     pub chave_publica: String,
     pub estado: String,
     pub criada_em: i64,
@@ -108,6 +111,8 @@ pub struct ChavePublicaRegistrada {
 pub struct NovaChavePublica {
     pub aplicativo: String,
     pub identificador: String,
+    #[serde(default)]
+    pub sujeito: Option<String>,
     pub chave_publica: String,
 }
 
@@ -301,6 +306,7 @@ impl ServicoIdentidades {
                     id: format!("{aplicativo}:{identificador}"),
                     aplicativo: aplicativo.clone(),
                     identificador: identificador.clone(),
+                    sujeito: None,
                     chave_publica: publica,
                     estado: "ativa".to_owned(),
                     criada_em: DateTime::now(),
@@ -334,12 +340,33 @@ impl ServicoIdentidades {
         chave.verify_strict(conteudo, &assinatura).map_err(|_| "Assinatura nao confere".to_owned())
     }
 
+    pub async fn sujeito_da_chave(&self, aplicativo: &str, identificador: &str) -> Result<Option<String>, String> {
+        let documento = self
+            .chaves
+            .find_one(doc! { "aplicativo": aplicativo, "identificador": identificador, "estado": "ativa" })
+            .await
+            .map_err(|_| "Nao foi possivel consultar o proprietario da chave".to_owned())?;
+        Ok(documento.and_then(|chave| chave.sujeito))
+    }
+
     pub async fn registrar_chave(&self, configuracao: &Configuracao, nova: NovaChavePublica) -> Result<(), String> {
         validar_identificador(&nova.aplicativo, "aplicativo")?;
         validar_identificador(&nova.identificador, "identificador")?;
         if !configuracao.versoes_aplicativos.contains_key(&nova.aplicativo) {
             return Err("entrada:O aplicativo nao esta cadastrado".to_owned());
         }
+        let sujeito = if nova.aplicativo == configuracao.aplicativo_administrativo {
+            let sujeito = nova
+                .sujeito
+                .as_deref()
+                .ok_or_else(|| "entrada:Uma chave administrativa precisa estar vinculada a um fundador".to_owned())?;
+            if !self.fundador_autorizado(sujeito, &nova.aplicativo).await? {
+                return Err("entrada:O fundador informado nao esta ativo".to_owned());
+            }
+            Some(sujeito.to_owned())
+        } else {
+            nova.sujeito.clone()
+        };
         let bytes = STANDARD
             .decode(&nova.chave_publica)
             .map_err(|_| "entrada:A chave publica precisa estar em Base64".to_owned())?;
@@ -351,6 +378,7 @@ impl ServicoIdentidades {
             id: format!("{}:{}", nova.aplicativo, nova.identificador),
             aplicativo: nova.aplicativo,
             identificador: nova.identificador,
+            sujeito,
             chave_publica: STANDARD.encode(bytes),
             estado: "ativa".to_owned(),
             criada_em: DateTime::now(),
@@ -397,6 +425,7 @@ impl ServicoIdentidades {
             chaves.push(ChavePublicaRegistrada {
                 aplicativo: chave.aplicativo,
                 identificador: chave.identificador,
+                sujeito: chave.sujeito,
                 chave_publica: chave.chave_publica,
                 estado: chave.estado,
                 criada_em: chave.criada_em.timestamp_millis() / 1000,
@@ -468,6 +497,7 @@ impl ServicoIdentidades {
             id: format!("{}:{}", nova.aplicativo, nova.identificador),
             aplicativo: nova.aplicativo.clone(),
             identificador: nova.identificador.clone(),
+            sujeito: Some(sujeito.to_owned()),
             chave_publica: STANDARD.encode(bytes),
             estado: "ativa".to_owned(),
             criada_em: DateTime::now(),
@@ -692,6 +722,7 @@ mod testes {
                 NovaChavePublica {
                     aplicativo: "acta".to_owned(),
                     identificador: "instalacao-02".to_owned(),
+                    sujeito: None,
                     chave_publica: STANDARD.encode(chave_nova.verifying_key().to_bytes()),
                 },
             )
