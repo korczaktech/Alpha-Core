@@ -948,10 +948,7 @@ async fn consultar_governanca(
     validar_acesso_fundador_com_permissao(&estado, &identidade, "governanca:ler")?;
     confirmar_fundador_no_mongodb(&estado, &identidade).await?;
 
-    let identidades = obter_identidades(&estado)?
-        .resumo_governanca()
-        .await
-        .map_err(erro_identidade)?;
+    let identidades = obter_identidades(&estado)?.resumo_governanca().await.map_err(erro_identidade)?;
 
     let mut aplicativos: Vec<AplicativoVersaoGovernanca> = estado
         .configuracao
@@ -1005,7 +1002,6 @@ async fn consultar_governanca(
         identidades,
     }))
 }
-
 
 fn validar_acesso_fundador(estado: &EstadoAplicacao, identidade: &IdentidadeAutenticada) -> Result<(), (StatusCode, Json<RespostaErro>)> {
     validar_acesso_fundador_com_permissoes(estado, identidade, &["telemetria:ler", "governanca:ler"])
