@@ -69,7 +69,8 @@ Os valores do arquivo de exemplo sao ilustrativos e precisam ser substituidos an
 | POST | /api/v1/privado/identidades/chaves/revogar | Revoga chave publica (fundador) |
 | POST | /api/v1/privado/identidades/chaves/consultar | Consulta chaves (fundador) |
 | POST | /api/v1/privado/identidades/tokens/revogar | Revoga token por jti (fundador) |
-| POST | /api/v1/identidades/recuperar-fundador | Recupera acesso e rotaciona a chave do fundador usando credencial de uso único do MongoDB |\n| GET | /api/v1/identidades/chave-servidor | Publica chave de verificacao do servidor (desativada nesta versão) |
+| POST | /api/v1/identidades/recuperar-fundador | Recupera acesso e rotaciona a chave do fundador usando credencial de uso único do MongoDB |
+| GET | /api/v1/identidades/chave-servidor | Publica chave de verificacao do servidor (desativada nesta versão) |
 | GET | /api/v1/identidades/criptografia | Informa perfil criptografico |
 
 ## Seguranca
