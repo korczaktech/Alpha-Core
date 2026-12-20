@@ -1,4 +1,5 @@
 pub mod configuracao;
+pub mod configuracao_central;
 pub mod criptografia;
 pub mod eventos;
 pub mod gateway;
