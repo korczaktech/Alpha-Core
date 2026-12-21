@@ -619,8 +619,8 @@ impl ServicoIdentidades {
                     doc! { "$set": { "estado": "revogada", "revogada_em": agora, "motivo_revogacao": "recuperacao_de_fundador" } },
                 )
                 .session(&mut sessao)
-            .await
-            .map_err(|erro| format!("Falha ao revogar chaves anteriores: {erro}"))?;
+                .await
+                .map_err(|erro| format!("Falha ao revogar chaves anteriores: {erro}"))?;
 
             self.sessoes
                 .update_many(
@@ -628,8 +628,8 @@ impl ServicoIdentidades {
                     doc! { "$set": { "estado": "revogada" } },
                 )
                 .session(&mut sessao)
-            .await
-            .map_err(|erro| format!("Falha ao revogar sessoes anteriores: {erro}"))?;
+                .await
+                .map_err(|erro| format!("Falha ao revogar sessoes anteriores: {erro}"))?;
 
             let documento_sessao = DocumentoSessao {
                 hash_jwt,
