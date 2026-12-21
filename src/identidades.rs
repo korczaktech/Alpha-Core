@@ -12,6 +12,7 @@ use crate::configuracao::Configuracao;
 
 #[derive(Clone)]
 pub struct ServicoIdentidades {
+    cliente: Client,
     chaves: Collection<DocumentoChave>,
     revogacoes: Collection<DocumentoRevogacao>,
     nonces: Collection<DocumentoNonce>,
@@ -216,6 +217,7 @@ impl ServicoIdentidades {
             .map_err(|erro| format!("Falha ao preparar expiracao de credenciais de recuperacao: {erro}"))?;
 
         let servico = Self {
+            cliente: cliente.clone(),
             chaves,
             revogacoes,
             nonces,
@@ -532,12 +534,27 @@ impl ServicoIdentidades {
         }
     }
 
-    pub async fn recuperar_chave_fundador(&self, configuracao: &Configuracao, credencial: &str, sujeito: &str, nova: NovaChavePublica) -> Result<(), String> {
+    pub async fn recuperar_chave_fundador(
+        &self,
+        configuracao: &Configuracao,
+        credencial: &str,
+        sujeito: &str,
+        token: &str,
+        dados_token: &crate::modelos::DadosToken,
+        nova: NovaChavePublica,
+    ) -> Result<(), String> {
         if nova.aplicativo != configuracao.aplicativo_administrativo {
             return Err("entrada:Recuperacao permitida somente para o aplicativo administrativo".to_owned());
         }
         if !self.fundador_autorizado(sujeito, &nova.aplicativo).await? {
             return Err("entrada:O sujeito nao consta no registro de fundadores ativos".to_owned());
+        }
+        if dados_token.sujeito != sujeito
+            || dados_token.aplicativo != nova.aplicativo
+            || dados_token.identificador_chave != nova.identificador
+            || dados_token.expira_em <= DateTime::now().timestamp_millis() as u64 / 1000
+        {
+            return Err("entrada:Os dados da sessao de recuperacao nao correspondem a nova identidade".to_owned());
         }
         validar_identificador(&nova.aplicativo, "aplicativo")?;
         validar_identificador(&nova.identificador, "identificador")?;
@@ -550,64 +567,96 @@ impl ServicoIdentidades {
         VerifyingKey::from_bytes(&bytes).map_err(|_| "entrada:A chave publica Ed25519 e invalida".to_owned())?;
 
         let hash_credencial = hex::encode(Sha256::digest(credencial.as_bytes()));
-        let existente = self
-            .recuperacoes
-            .find_one(doc! { "_id": &hash_credencial })
-            .await
-            .map_err(|_| "Falha ao consultar credencial de recuperacao no MongoDB".to_owned())?
-            .ok_or_else(|| "entrada:Credencial de recuperacao invalida".to_owned())?;
-        let _id_hash = &existente.hash_credencial;
-        let _criada_em = &existente.criada_em;
-        if existente.estado != "disponivel" || existente.usada_em.is_some() || existente.expira_em_data.timestamp_millis() <= DateTime::now().timestamp_millis()
-        {
-            return Err("entrada:Credencial de recuperacao invalida, expirada ou ja utilizada".to_owned());
-        }
-        let consumo = self
-            .recuperacoes
-            .update_one(
-                doc! { "_id": &hash_credencial, "estado": "disponivel", "expira_em_data": { "$gt": DateTime::now() } },
-                doc! { "$set": { "estado": "usada", "usada_em": DateTime::now() } },
-            )
-            .await
-            .map_err(|_| "Falha ao consumir credencial de recuperacao no MongoDB".to_owned())?;
-        if consumo.modified_count != 1 {
-            return Err("entrada:Credencial de recuperacao invalida, expirada ou ja utilizada".to_owned());
-        }
+        let agora = DateTime::now();
+        let expira_em = i64::try_from(dados_token.expira_em).unwrap_or(i64::MAX);
+        let hash_jwt = hex::encode(Sha256::digest(token.as_bytes()));
+        let alvo = format!("{}:{}", nova.aplicativo, nova.identificador);
 
-        let documento = DocumentoChave {
-            id: format!("{}:{}", nova.aplicativo, nova.identificador),
-            aplicativo: nova.aplicativo.clone(),
-            identificador: nova.identificador.clone(),
-            sujeito: Some(sujeito.to_owned()),
-            chave_publica: STANDARD.encode(bytes),
-            estado: "ativa".to_owned(),
-            criada_em: DateTime::now(),
-            revogada_em: None,
-            motivo_revogacao: None,
-        };
-        self.chaves
-            .insert_one(documento)
-            .await
-            .map_err(|_| "Falha ao registrar nova chave de recuperacao".to_owned())?;
+        let mut sessao = self.cliente.start_session().await
+            .map_err(|erro| format!("Falha ao iniciar transacao de recuperacao: {erro}"))?;
+        sessao.start_transaction().await
+            .map_err(|erro| format!("Falha ao iniciar transacao de recuperacao: {erro}"))?;
 
-        self.chaves
-            .update_many(
+        let operacao = async {
+            let consumo = self.recuperacoes
+                .update_one(
+                    doc! { "_id": &hash_credencial, "estado": "disponivel", "usada_em": Bson::Null, "expira_em_data": { "$gt": agora } },
+                    doc! { "$set": { "estado": "usada", "usada_em": agora } },
+                )
+                .session(&mut sessao)
+                .await
+                .map_err(|erro| format!("Falha ao consumir credencial de recuperacao: {erro}"))?;
+            if consumo.modified_count != 1 {
+                return Err("entrada:Credencial de recuperacao invalida, expirada ou ja utilizada".to_owned());
+            }
+
+            let documento_chave = DocumentoChave {
+                id: alvo.clone(),
+                aplicativo: nova.aplicativo.clone(),
+                identificador: nova.identificador.clone(),
+                sujeito: Some(sujeito.to_owned()),
+                chave_publica: STANDARD.encode(bytes),
+                estado: "ativa".to_owned(),
+                criada_em: agora,
+                revogada_em: None,
+                motivo_revogacao: None,
+            };
+            self.chaves.insert_one(documento_chave)
+                .session(&mut sessao)
+                .await
+                .map_err(|erro| format!("Falha ao registrar nova chave de recuperacao: {erro}"))?;
+
+            self.chaves.update_many(
                 doc! { "aplicativo": &nova.aplicativo, "identificador": { "$ne": &nova.identificador }, "estado": "ativa" },
-                doc! { "$set": { "estado": "revogada", "revogada_em": DateTime::now(), "motivo_revogacao": "recuperacao_de_fundador" } },
+                doc! { "$set": { "estado": "revogada", "revogada_em": agora, "motivo_revogacao": "recuperacao_de_fundador" } },
             )
+            .session(&mut sessao)
             .await
-            .map_err(|_| "Falha ao revogar chaves anteriores".to_owned())?;
+            .map_err(|erro| format!("Falha ao revogar chaves anteriores: {erro}"))?;
 
-        self.sessoes
-            .update_many(
+            self.sessoes.update_many(
                 doc! { "aplicativo": &nova.aplicativo, "estado": "ativa" },
                 doc! { "$set": { "estado": "revogada" } },
             )
+            .session(&mut sessao)
             .await
-            .map_err(|_| "Falha ao revogar sessoes anteriores".to_owned())?;
+            .map_err(|erro| format!("Falha ao revogar sessoes anteriores: {erro}"))?;
 
-        self.registrar_auditoria("recuperacao_fundador", sujeito, &format!("{}:{}", nova.aplicativo, nova.identificador))
-            .await?;
+            let documento_sessao = DocumentoSessao {
+                hash_jwt,
+                jti: dados_token.identificador_token.clone(),
+                sujeito: dados_token.sujeito.clone(),
+                aplicativo: dados_token.aplicativo.clone(),
+                identificador_chave: dados_token.identificador_chave.clone(),
+                estado: "ativa".to_owned(),
+                criada_em: agora,
+                expira_em_data: DateTime::from_millis(expira_em.saturating_mul(1000)),
+            };
+            self.sessoes.insert_one(documento_sessao)
+                .session(&mut sessao)
+                .await
+                .map_err(|erro| format!("Falha ao registrar sessao recuperada: {erro}"))?;
+
+            let documento_auditoria = DocumentoAuditoriaIdentidade {
+                id: uuid::Uuid::new_v4().to_string(),
+                acao: "recuperacao_fundador".to_owned(),
+                ator: sujeito.to_owned(),
+                alvo: alvo.clone(),
+                criada_em: agora,
+            };
+            self.auditoria.insert_one(documento_auditoria)
+                .session(&mut sessao)
+                .await
+                .map_err(|erro| format!("Falha ao registrar auditoria da recuperacao: {erro}"))?;
+            Ok::<(), String>(())
+        }.await;
+
+        if let Err(erro) = operacao {
+            let _ = sessao.abort_transaction().await;
+            return Err(erro);
+        }
+        sessao.commit_transaction().await
+            .map_err(|erro| format!("Falha ao confirmar transacao de recuperacao: {erro}"))?;
         Ok(())
     }
 
