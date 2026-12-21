@@ -632,6 +632,8 @@ async fn recuperar_acesso_fundador(
             &estado.configuracao,
             segredo_recebido,
             &sujeito,
+            &jwt,
+            &claims,
             crate::identidades::NovaChavePublica {
                 aplicativo: aplicativo.clone(),
                 identificador: pedido.identificador_chave.clone(),
