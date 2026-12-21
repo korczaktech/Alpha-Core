@@ -583,6 +583,21 @@ impl ServicoIdentidades {
             .map_err(|erro| format!("Falha ao iniciar transacao de recuperacao: {erro}"))?;
 
         let operacao = async {
+            let fundador = self
+                .fundadores
+                .find_one(doc! { "_id": sujeito, "aplicativo": &nova.aplicativo, "estado": "ativo" })
+                .session(&mut sessao)
+                .await
+                .map_err(|erro| format!("Falha ao revalidar fundador na transacao: {erro}"))?
+                .ok_or_else(|| "entrada:O fundador deixou de estar ativo durante a recuperacao".to_owned())?;
+            if dados_token
+                .permissoes
+                .iter()
+                .any(|permissao| !fundador.permissoes.contains(permissao))
+            {
+                return Err("entrada:O token contem permissoes que nao estao mais autorizadas para o fundador".to_owned());
+            }
+
             let consumo = self
                 .recuperacoes
                 .update_one(
