@@ -20,7 +20,6 @@ COPY --from=construcao /aplicacao/target/release/alpha-core /usr/local/bin/alpha
 
 USER alpha
 
-ENV BIND_ADDR=0.0.0.0:10000
 
 EXPOSE 10000
 
