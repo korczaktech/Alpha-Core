@@ -34,13 +34,9 @@ pub struct Configuracao {
 
 impl Configuracao {
     pub fn carregar() -> Result<Self, String> {
-        let _ = dotenvy::dotenv();
-
-        let endereco = ler_variavel("BIND_ADDR", "0.0.0.0:10000")?
-            .parse::<SocketAddr>()
-            .map_err(|erro| format!("BIND_ADDR invalido: {erro}"))?;
+        let endereco = "0.0.0.0:10000".parse::<SocketAddr>().expect("Endereco de bind fixo valido");
         let mongodb_uri = ler_obrigatoria("MONGODB_URI")?;
-        let mongodb_banco = ler_variavel("MONGODB_BANCO", "Alphacore")?;
+        let mongodb_banco = ler_obrigatoria("MONGODB_BANCO")?;
         if mongodb_banco.trim().is_empty() {
             return Err("MONGODB_BANCO nao pode ficar vazio".to_owned());
         }
@@ -49,7 +45,7 @@ impl Configuracao {
             mongodb_uri,
             mongodb_banco,
             endereco,
-            nivel_log: ler_variavel("LOG_LEVEL", "info")?,
+            nivel_log: "info".to_owned(),
             confiar_ip_encaminhado: false,
             segredo_token: Vec::new(),
             emissor_token: "korczaktech".to_owned(),
@@ -70,14 +66,6 @@ impl Configuracao {
             identificador_chave_servidor: "alpha-core-01".to_owned(),
             chave_privada_servidor: None,
         })
-    }
-}
-
-fn ler_variavel(nome: &str, padrao: &str) -> Result<String, String> {
-    match env::var(nome) {
-        Ok(valor) => Ok(valor),
-        Err(env::VarError::NotPresent) => Ok(padrao.to_owned()),
-        Err(erro) => Err(format!("Nao foi possivel ler {nome}: {erro}")),
     }
 }
 
