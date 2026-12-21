@@ -572,13 +572,19 @@ impl ServicoIdentidades {
         let hash_jwt = hex::encode(Sha256::digest(token.as_bytes()));
         let alvo = format!("{}:{}", nova.aplicativo, nova.identificador);
 
-        let mut sessao = self.cliente.start_session().await
+        let mut sessao = self
+            .cliente
+            .start_session()
+            .await
             .map_err(|erro| format!("Falha ao iniciar transacao de recuperacao: {erro}"))?;
-        sessao.start_transaction().await
+        sessao
+            .start_transaction()
+            .await
             .map_err(|erro| format!("Falha ao iniciar transacao de recuperacao: {erro}"))?;
 
         let operacao = async {
-            let consumo = self.recuperacoes
+            let consumo = self
+                .recuperacoes
                 .update_one(
                     doc! { "_id": &hash_credencial, "estado": "disponivel", "expira_em_data": { "$gt": agora } },
                     doc! { "$set": { "estado": "usada", "usada_em": agora } },
@@ -601,24 +607,27 @@ impl ServicoIdentidades {
                 revogada_em: None,
                 motivo_revogacao: None,
             };
-            self.chaves.insert_one(documento_chave)
+            self.chaves
+                .insert_one(documento_chave)
                 .session(&mut sessao)
                 .await
                 .map_err(|erro| format!("Falha ao registrar nova chave de recuperacao: {erro}"))?;
 
-            self.chaves.update_many(
-                doc! { "aplicativo": &nova.aplicativo, "identificador": { "$ne": &nova.identificador }, "estado": "ativa" },
-                doc! { "$set": { "estado": "revogada", "revogada_em": agora, "motivo_revogacao": "recuperacao_de_fundador" } },
-            )
-            .session(&mut sessao)
+            self.chaves
+                .update_many(
+                    doc! { "aplicativo": &nova.aplicativo, "identificador": { "$ne": &nova.identificador }, "estado": "ativa" },
+                    doc! { "$set": { "estado": "revogada", "revogada_em": agora, "motivo_revogacao": "recuperacao_de_fundador" } },
+                )
+                .session(&mut sessao)
             .await
             .map_err(|erro| format!("Falha ao revogar chaves anteriores: {erro}"))?;
 
-            self.sessoes.update_many(
-                doc! { "aplicativo": &nova.aplicativo, "estado": "ativa" },
-                doc! { "$set": { "estado": "revogada" } },
-            )
-            .session(&mut sessao)
+            self.sessoes
+                .update_many(
+                    doc! { "aplicativo": &nova.aplicativo, "estado": "ativa" },
+                    doc! { "$set": { "estado": "revogada" } },
+                )
+                .session(&mut sessao)
             .await
             .map_err(|erro| format!("Falha ao revogar sessoes anteriores: {erro}"))?;
 
@@ -632,7 +641,8 @@ impl ServicoIdentidades {
                 criada_em: agora,
                 expira_em_data: DateTime::from_millis(expira_em.saturating_mul(1000)),
             };
-            self.sessoes.insert_one(documento_sessao)
+            self.sessoes
+                .insert_one(documento_sessao)
                 .session(&mut sessao)
                 .await
                 .map_err(|erro| format!("Falha ao registrar sessao recuperada: {erro}"))?;
@@ -644,18 +654,22 @@ impl ServicoIdentidades {
                 alvo: alvo.clone(),
                 criada_em: agora,
             };
-            self.auditoria.insert_one(documento_auditoria)
+            self.auditoria
+                .insert_one(documento_auditoria)
                 .session(&mut sessao)
                 .await
                 .map_err(|erro| format!("Falha ao registrar auditoria da recuperacao: {erro}"))?;
             Ok::<(), String>(())
-        }.await;
+        }
+        .await;
 
         if let Err(erro) = operacao {
             let _ = sessao.abort_transaction().await;
             return Err(erro);
         }
-        sessao.commit_transaction().await
+        sessao
+            .commit_transaction()
+            .await
             .map_err(|erro| format!("Falha ao confirmar transacao de recuperacao: {erro}"))?;
         Ok(())
     }
