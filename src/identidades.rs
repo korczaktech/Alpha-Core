@@ -580,7 +580,7 @@ impl ServicoIdentidades {
         let operacao = async {
             let consumo = self.recuperacoes
                 .update_one(
-                    doc! { "_id": &hash_credencial, "estado": "disponivel", "usada_em": Bson::Null, "expira_em_data": { "$gt": agora } },
+                    doc! { "_id": &hash_credencial, "estado": "disponivel", "expira_em_data": { "$gt": agora } },
                     doc! { "$set": { "estado": "usada", "usada_em": agora } },
                 )
                 .session(&mut sessao)
