@@ -30,7 +30,6 @@ pub fn gerar_chave_recuperacao() -> Result<(), String> {
 }
 
 pub async fn gerar_credencial_recuperacao() -> Result<(), String> {
-    let _ = dotenvy::dotenv();
     let uri = std::env::var("MONGODB_URI").map_err(|_| "MONGODB_URI precisa apontar para o cluster KOS".to_owned())?;
     let banco = std::env::var("MONGODB_BANCO").unwrap_or_else(|_| "Alphacore".to_owned());
     let cliente = mongodb::Client::with_uri_str(&uri)
