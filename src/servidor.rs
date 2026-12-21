@@ -644,17 +644,6 @@ async fn recuperar_acesso_fundador(
         .await
         .map_err(erro_identidade)?;
 
-    match servico.registrar_sessao(&jwt, &claims).await {
-        Ok(true) => {}
-        _ => {
-            return Err(resposta_evento(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "sessao_nao_registrada",
-                "A chave foi rotacionada, mas o registro da sessao falhou; gere uma nova credencial de recuperacao antes de tentar novamente",
-            ));
-        }
-    }
-
     Ok(Json(RespostaRecuperacaoFundador {
         sujeito_fundador: sujeito,
         aplicativo,
