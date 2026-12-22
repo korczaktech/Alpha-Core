@@ -1928,7 +1928,7 @@ mod testes {
         Ok((status, corpo_resposta))
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     #[ignore = "Executado pela CI com MongoDB e binario Omega reais"]
     async fn omega_end_to_end_real_com_alpha_mongodb_e_remocao_packfile() {
         use crate::armazenamento::ServicoArmazenamento;
