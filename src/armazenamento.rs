@@ -1311,6 +1311,7 @@ mod testes_integracao {
             let barreira = barreira.clone();
             let nova_geracao = nova_geracao.clone();
             let cas_b = cas_b.clone();
+            let geracao_anterior = geracao_anterior.clone();
             tokio::spawn(async move {
                 barreira.wait().await;
                 tokio::time::sleep(std::time::Duration::from_millis(30)).await;
