@@ -46,6 +46,32 @@ A colecao `commits_omega` e criada automaticamente. O indice unico `omega_commit
 
 O Alpha Core e a autoridade de metadados logicos. Omega permanece responsavel pelos bytes cifrados e pelo indice fisico.
 
+## Verificacao de orfaos para GC do Omega
+
+O Alpha Core expoe `POST /api/v1/armazenamento/gc/verify-orphans`, protegido pelo middleware normal de autenticacao, assinatura Ed25519, validade de nonce e autorizacao. A identidade deve pertencer ao aplicativo `vault` e possuir `omega:gc:verify` ou `admin:*`.
+
+Pedido:
+
+```json
+{
+  "account_id": "identificador-da-conta",
+  "cas_ids": ["<64 caracteres hexadecimais>"]
+}
+```
+
+O lote aceita de 1 a 256 CAS. A resposta inclui somente os identificadores que aparecem em algum manifesto persistido em `commits_omega` para a conta informada:
+
+```json
+{
+  "account_id": "identificador-da-conta",
+  "referenced_cas_ids": ["<CAS referenciado>"]
+}
+```
+
+A ausencia de um CAS na resposta significa que o Control Plane nao encontrou referencia logica para aquele CAS no conjunto de commits confirmados. O Omega ainda precisa verificar leases ativos e elegibilidade de todos os registros do segmento antes de apagar qualquer arquivo. Se a consulta MongoDB falhar, a rota responde indisponibilidade; o Omega deve cancelar o lote de GC sem excluir dados.
+
+O endpoint e somente de leitura: nao modifica manifestos nem commits. O token de servico emitido pelo provisionamento inclui `omega:gc:verify`; tokens antigos precisam ser reemitidos depois da atualizacao do Alpha Core.
+
 ## Provisionamento da identidade de servico
 
 Antes de habilitar callbacks em producao, o administrador deve:
