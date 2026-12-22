@@ -678,7 +678,32 @@ mod testes_integracao {
         let uri = std::env::var("MONGODB_URI_TESTE").unwrap();
         let cliente = Client::with_uri_str(&uri).await.unwrap();
         let banco_nome = format!("alpha_core_omega_ci_{}", uuid::Uuid::new_v4());
+        let banco = cliente.database(&banco_nome);
+        let cas_legado = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+        banco
+            .collection::<mongodb::bson::Document>("omega_referencias")
+            .insert_one(mongodb::bson::doc! {
+                "account_id": "conta-legada",
+                "file_id": "arquivo-legado",
+                "idempotency_key": "delete-legado-0001",
+                "manifest_hash": "",
+                "cas_ids": [cas_legado],
+                "updated_at_unix": 1_800_000_000_i64,
+                "deleted": true
+            })
+            .await
+            .unwrap();
+        banco
+            .collection::<mongodb::bson::Document>("omega_referencias_meta")
+            .insert_one(mongodb::bson::doc! { "_id": "reconstrucao_v1" })
+            .await
+            .unwrap();
         let servico = ServicoArmazenamento::conectar(&cliente, &banco_nome).await.unwrap();
+        let legado = servico
+            .verificar_referencias_lote("conta-legada", &[cas_legado.to_owned()])
+            .await
+            .unwrap();
+        assert!(legado.is_empty());
         let manifest = json!({
             "file_id": "arquivo-integracao",
             "file_name": "integracao.bin",
