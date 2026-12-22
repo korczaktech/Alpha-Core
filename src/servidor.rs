@@ -25,7 +25,7 @@ use crate::identidades::{
     validar_identificador,
 };
 use crate::modelos::{DadosToken, IdentidadeAutenticada, RespostaErro, RespostaGateway, RespostaSaude};
-use crate::seguranca::{PartesAssinatura, data_dentro_da_validade, montar_conteudo_assinado, validade_nonce};
+use crate::seguranca::{PartesAssinatura, data_dentro_da_validade, montar_conteudo_assinado, validar_token, validade_nonce};
 use crate::sincronizacao::{ConsultaDeltas, NovaInscricaoSincronizacao, NovoDelta, ResultadoConsultaDeltas, ResultadoPublicacaoDelta, ServicoSincronizacao};
 use crate::telemetria::{RegistroAuditoriaAgregada, ResumoTelemetria, SaudePrivada, ServicoTelemetria};
 use crate::{NOME_SERVICO, VERSAO_SERVICO};
@@ -118,6 +118,7 @@ fn construir_aplicacao_com_servicos(
     let estado_publico = estado.clone();
     let rotas_protegidas = Router::new()
         .route("/api/v1/gateway/verificar", post(verificar_acesso))
+        .route("/api/v1/gateway/introspect", post(introspectar_token_omega))
         .route("/api/v1/eventos/inscricoes", post(inscrever_eventos))
         .route("/api/v1/eventos", post(publicar_evento))
         .route("/api/v1/eventos/receber", post(receber_eventos))
@@ -807,6 +808,106 @@ struct RespostaTokenServicoOmega {
     permissoes: Vec<String>,
 }
 
+#[derive(Debug, Deserialize)]
+struct PedidoIntrospeccaoTokenOmega {
+    token: String,
+    aplicativo: String,
+    versao_aplicativo: String,
+    identificador_chave: String,
+}
+
+#[derive(Debug, Serialize)]
+struct RespostaIntrospeccaoTokenOmega {
+    valido: bool,
+    sujeito: String,
+    aplicativo: String,
+    identificador_chave: String,
+    permissoes: Vec<String>,
+    expira_em: u64,
+}
+
+async fn introspectar_token_omega(
+    State(estado): State<EstadoAplicacao>,
+    Extension(identidade): Extension<IdentidadeAutenticada>,
+    Json(pedido): Json<PedidoIntrospeccaoTokenOmega>,
+) -> Result<Json<RespostaIntrospeccaoTokenOmega>, (StatusCode, Json<RespostaErro>)> {
+    if identidade.aplicativo != "vault"
+        || !identidade.permissoes.iter().any(|permissao| permissao == "omega:auth:validate" || permissao == "admin:*")
+    {
+        return Err(resposta_evento(
+            StatusCode::FORBIDDEN,
+            "permissao_insuficiente",
+            "A identidade nao pode validar tokens de clientes para o Omega",
+        ));
+    }
+
+    let dados = validar_token(&pedido.token, &estado.configuracao).map_err(|_| {
+        resposta_evento(StatusCode::UNAUTHORIZED, "token_invalido", "O token do cliente nao e valido")
+    })?;
+    if dados.aplicativo != pedido.aplicativo || dados.identificador_chave != pedido.identificador_chave {
+        return Err(resposta_evento(
+            StatusCode::FORBIDDEN,
+            "identidade_nao_corresponde",
+            "O token nao corresponde ao aplicativo e a chave informados",
+        ));
+    }
+    let versoes = estado.configuracao.versoes_aplicativos.get(&pedido.aplicativo);
+    if !versoes.is_some_and(|valores| versao_permitida(valores, &pedido.versao_aplicativo)) {
+        return Err(resposta_evento(
+            StatusCode::UPGRADE_REQUIRED,
+            "versao_bloqueada",
+            "A versao do aplicativo nao esta autorizada",
+        ));
+    }
+    if !estado.configuracao.chaves_aplicativos
+        .get(&pedido.aplicativo)
+        .is_some_and(|chaves| chaves.contains_key(&pedido.identificador_chave))
+    {
+        return Err(resposta_evento(
+            StatusCode::FORBIDDEN,
+            "chave_nao_cadastrada",
+            "A chave publica do aplicativo nao esta cadastrada",
+        ));
+    }
+    if !dados.permissoes.iter().any(|permissao| permissao == "gateway:acessar" || permissao == "admin:*") {
+        return Err(resposta_evento(
+            StatusCode::FORBIDDEN,
+            "permissao_insuficiente",
+            "O token do cliente nao possui acesso ao gateway",
+        ));
+    }
+    if let Some(identidades) = &estado.identidades {
+        if let Some(identificador) = dados.identificador_token.as_deref() {
+            match identidades.token_revogado(identificador).await {
+                Ok(true) => return Err(resposta_evento(StatusCode::UNAUTHORIZED, "token_revogado", "O token do cliente foi revogado")),
+                Ok(false) => {}
+                Err(_) => {
+                    return Err(resposta_evento(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "cofre_indisponivel",
+                        "Nao foi possivel consultar a revogacao do token",
+                    ));
+                }
+            }
+        }
+    } else {
+        return Err(resposta_evento(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "cofre_indisponivel",
+            "O registro de identidades nao esta disponivel",
+        ));
+    }
+
+    Ok(Json(RespostaIntrospeccaoTokenOmega {
+        valido: true,
+        sujeito: dados.sujeito,
+        aplicativo: dados.aplicativo,
+        identificador_chave: dados.identificador_chave,
+        permissoes: dados.permissoes,
+        expira_em: dados.expira_em,
+    }))
+}
+
 async fn emitir_token_servico_omega(
     State(estado): State<EstadoAplicacao>,
     Extension(identidade): Extension<IdentidadeAutenticada>,
@@ -842,7 +943,7 @@ async fn emitir_token_servico_omega(
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |valor| valor.as_secs());
     let expira_em = agora.saturating_add(30 * 24 * 60 * 60);
-    let permissoes = vec!["gateway:acessar".to_owned(), "omega:commit:all".to_owned()];
+    let permissoes = vec!["gateway:acessar".to_owned(), "omega:commit:all".to_owned(), "omega:auth:validate".to_owned()];
     let dados = DadosToken {
         sujeito: "omega-service".to_owned(),
         aplicativo: aplicativo.to_owned(),
