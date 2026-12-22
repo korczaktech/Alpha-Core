@@ -174,6 +174,17 @@ impl ServicoArmazenamento {
         if generation.trim().is_empty() {
             return Err("active_generation vazia; GC bloqueado".to_owned());
         }
+        let expected_count = metadata
+            .get_i64("active_generation_count")
+            .map_err(|_| "active_generation_count ausente ou invalido; GC bloqueado".to_owned())?;
+        let actual_count = self
+            .referencias
+            .count_documents(doc! { "generation_id": generation })
+            .await
+            .map_err(|erro| format!("Falha ao validar contagem da geracao ativa: {erro}"))?;
+        if i64::try_from(actual_count).ok() != Some(expected_count) {
+            return Err("active_generation inconsistente com a quantidade de referencias materializadas; GC bloqueado".to_owned());
+        }
         Ok(generation.to_owned())
     }
 
@@ -442,9 +453,22 @@ impl ServicoArmazenamento {
                 }
             }
         }
+        let generation_count = self
+            .referencias
+            .count_documents(doc! { "generation_id": &generation_id })
+            .await
+            .map_err(|erro| format!("Falha ao contar referencias da nova geracao Omega: {erro}"))?;
+        let generation_count = i64::try_from(generation_count)
+            .map_err(|_| "Quantidade de referencias da geracao excedeu o limite".to_owned())?;
         let publicado = self
             .referencias_meta
-            .update_one(doc! { "_id": "eventos_v1" }, doc! { "$set": { "active_generation": &generation_id } })
+            .update_one(
+                doc! { "_id": "eventos_v1" },
+                doc! { "$set": {
+                    "active_generation": &generation_id,
+                    "active_generation_count": generation_count
+                }},
+            )
             .await
             .map_err(|erro| format!("Falha ao publicar geracao de referencias Omega: {erro}"))?;
         if publicado.matched_count != 1 {
@@ -724,6 +748,28 @@ impl ServicoArmazenamento {
         .await
     }
 
+    async fn atualizar_contagem_geracao(&self, generation_id: &str) -> Result<(), String> {
+        let count = self
+            .referencias
+            .count_documents(doc! { "generation_id": generation_id })
+            .await
+            .map_err(|erro| format!("Falha ao validar contagem da geracao Omega: {erro}"))?;
+        let count = i64::try_from(count)
+            .map_err(|_| "Quantidade de referencias da geracao excedeu o limite".to_owned())?;
+        let atualizado = self
+            .referencias_meta
+            .update_one(
+                doc! { "_id": "eventos_v1", "active_generation": generation_id },
+                doc! { "$set": { "active_generation_count": count } },
+            )
+            .await
+            .map_err(|erro| format!("Falha ao atualizar contagem da geracao Omega: {erro}"))?;
+        if atualizado.matched_count != 1 {
+            return Err("Geracao ativa mudou durante a atualizacao de referencias; GC bloqueado".to_owned());
+        }
+        Ok(())
+    }
+
     async fn atualizar_referencia(
         &self,
         account_id: &str,
@@ -777,8 +823,10 @@ impl ServicoArmazenamento {
             }
         };
         match self.referencias.update_one(filtro, atualizacao).upsert(true).await {
-            Ok(_) => Ok(()),
-            Err(error) if error.to_string().contains("E11000") => Ok(()),
+            Ok(_) => self.atualizar_contagem_geracao(&generation_id).await,
+            Err(error) if error.to_string().contains("E11000") => {
+                self.atualizar_contagem_geracao(&generation_id).await
+            }
             Err(_) => Err("Falha ao atualizar referencias logicas Omega".to_owned()),
         }
     }
@@ -857,6 +905,7 @@ impl ServicoArmazenamento {
 
             match self.referencias.update_one(filtro, atualizacao).upsert(true).await {
                 Ok(resultado) if resultado.matched_count == 1 || resultado.upserted_id.is_some() => {
+                    self.atualizar_contagem_geracao(&generation_id).await?;
                     return Ok(());
                 }
                 Ok(_) => continue,
@@ -1341,7 +1390,7 @@ mod testes_integracao {
                     .referencias_meta
                     .update_one(
                         doc! { "_id": "eventos_v1", "active_generation": &geracao_anterior },
-                        doc! { "$set": { "active_generation": &nova_geracao } },
+                        doc! { "$set": { "active_generation": &nova_geracao, "active_generation_count": 2_i64 } },
                     )
                     .await
                     .unwrap();
