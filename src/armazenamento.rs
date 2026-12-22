@@ -1282,9 +1282,13 @@ mod testes_integracao {
         let original = servico.referencias_meta.find_one(doc! { "_id": "eventos_v1" }).await.unwrap().unwrap();
 
         for campo in ["rolling_hash", "event_count", "last_sequence"] {
+            let mut campos_removidos = mongodb::bson::Document::new();
+            campos_removidos.insert(campo, "");
+            let mut atualizacao = mongodb::bson::Document::new();
+            atualizacao.insert("$unset", campos_removidos);
             servico
                 .referencias_meta
-                .update_one(doc! { "_id": "eventos_v1" }, doc! { "$unset": { campo: "" } })
+                .update_one(doc! { "_id": "eventos_v1" }, atualizacao)
                 .await
                 .unwrap();
 
@@ -1305,9 +1309,13 @@ mod testes_integracao {
         }
 
         for campo in ["active_generation", "active_generation_count"] {
+            let mut campos_removidos = mongodb::bson::Document::new();
+            campos_removidos.insert(campo, "");
+            let mut atualizacao = mongodb::bson::Document::new();
+            atualizacao.insert("$unset", campos_removidos);
             servico
                 .referencias_meta
-                .update_one(doc! { "_id": "eventos_v1" }, doc! { "$unset": { campo: "" } })
+                .update_one(doc! { "_id": "eventos_v1" }, atualizacao)
                 .await
                 .unwrap();
             assert!(
