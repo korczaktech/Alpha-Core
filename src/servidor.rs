@@ -1865,6 +1865,7 @@ mod testes {
         assert!("https://korczaktech.com.br".parse::<HeaderValue>().is_ok());
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn requisicao_http_omega(
         endereco: SocketAddr,
         metodo: &str,
@@ -2003,7 +2004,10 @@ mod testes {
         let mut omega = Command::new(omega_binario)
             .env("ALPHA_CORE_COMMIT_URL", format!("http://{alpha_endereco}/api/v1/armazenamento/commits"))
             .env("ALPHA_CORE_INTROSPECTION_URL", format!("http://{alpha_endereco}/api/v1/gateway/introspect"))
-            .env("ALPHA_CORE_GC_VERIFY_URL", format!("http://{alpha_endereco}/api/v1/armazenamento/gc/verify-orphans"))
+            .env(
+                "ALPHA_CORE_GC_VERIFY_URL",
+                format!("http://{alpha_endereco}/api/v1/armazenamento/gc/verify-orphans"),
+            )
             .env("ALPHA_CORE_TOKEN", &token)
             .env("ALPHA_CORE_APPLICATION", "vault")
             .env("ALPHA_CORE_VERSION", "1.0.0")
@@ -2105,7 +2109,7 @@ mod testes {
                     continue;
                 }
                 let documento: serde_json::Value = serde_json::from_slice(&fs::read(caminho).unwrap()).unwrap();
-                if documento["idempotency_key"] == idempotency_key && documento["callback_delivered"] == true {
+                if documento["idempotency_key"] == idempotency_key && documento["callback_delivered"].as_bool() == Some(true) {
                     callback_entregue = true;
                     break;
                 }
