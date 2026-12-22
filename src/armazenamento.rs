@@ -177,17 +177,21 @@ mod testes {
     }
 
     #[test]
-    fn serializa_manifesto_com_chaves_canonicas_recursivas() {
+    fn serializa_manifesto_com_o_mesmo_vetor_canonico_do_omega() {
         let manifesto = json!({
-            "z": 1,
-            "a": {
-                "y": 2,
-                "b": 3
-            }
+            "file_id": "arquivo-canonico",
+            "file_name": "documento.bin",
+            "content_type": "application/octet-stream",
+            "size": 7,
+            "chunks": [{
+                "cas_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "offset": 0,
+                "length": 7
+            }]
         });
         assert_eq!(
             serializar_manifesto_canonico(&manifesto).unwrap(),
-            br#"{"a":{"b":3,"y":2},"z":1}"#
+            br#"{"chunks":[{"cas_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","length":7,"offset":0}],"content_type":"application/octet-stream","file_id":"arquivo-canonico","file_name":"documento.bin","size":7}"#
         );
     }
 
