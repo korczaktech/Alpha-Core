@@ -699,10 +699,7 @@ mod testes_integracao {
             .await
             .unwrap();
         let servico = ServicoArmazenamento::conectar(&cliente, &banco_nome).await.unwrap();
-        let legado = servico
-            .verificar_referencias_lote("conta-legada", &[cas_legado.to_owned()])
-            .await
-            .unwrap();
+        let legado = servico.verificar_referencias_lote("conta-legada", &[cas_legado.to_owned()]).await.unwrap();
         assert!(legado.is_empty());
         let manifest = json!({
             "file_id": "arquivo-integracao",
@@ -787,10 +784,7 @@ mod testes_integracao {
             .unwrap();
         assert!(removidas.is_empty());
 
-        let agora = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
+        let agora = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
         let manifesto_inicial = json!({
             "file_id": "arquivo-concorrente",
             "chunks": [{
@@ -814,7 +808,9 @@ mod testes_integracao {
         let pedido_atualizado = PedidoCommitOmega {
             account_id: "conta-integracao".to_owned(),
             idempotency_key: "omega-concorrencia-atualizacao-0002".to_owned(),
-            manifest_hash: blake3::hash(&serializar_manifesto_canonico(&manifesto_atualizado).unwrap()).to_hex().to_string(),
+            manifest_hash: blake3::hash(&serializar_manifesto_canonico(&manifesto_atualizado).unwrap())
+                .to_hex()
+                .to_string(),
             manifest: manifesto_atualizado,
             created_at_unix: agora.saturating_sub(1),
         };
