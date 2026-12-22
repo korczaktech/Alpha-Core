@@ -119,10 +119,7 @@ pub async fn carregar_ou_migrar(cliente: &Client, configuracao: &mut Configuraca
         return Err("Identificador da configuracao central invalido".to_owned());
     }
 
-    let url_api_publica = documento
-        .url_api_publica
-        .clone()
-        .unwrap_or_else(|| configuracao.url_api_publica.clone());
+    let url_api_publica = documento.url_api_publica.clone().unwrap_or_else(|| configuracao.url_api_publica.clone());
     if !url_api_publica.starts_with("https://") {
         return Err("URL publica da API precisa usar HTTPS".to_owned());
     }
