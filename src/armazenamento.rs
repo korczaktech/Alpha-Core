@@ -1,0 +1,192 @@
+use std::sync::Arc;
+
+use mongodb::bson::{DateTime, Document, doc};
+use mongodb::options::IndexOptions;
+use mongodb::{Client, Collection, IndexModel};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+#[derive(Clone)]
+pub struct ServicoArmazenamento {
+    commits: Collection<Document>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct PedidoCommitOmega {
+    pub account_id: String,
+    pub idempotency_key: String,
+    pub manifest_hash: String,
+    pub manifest: Value,
+    pub created_at_unix: u64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ResultadoCommitOmega {
+    pub confirmado: bool,
+    pub repetido: bool,
+    pub idempotency_key: String,
+    pub manifest_hash: String,
+}
+
+impl ServicoArmazenamento {
+    pub async fn conectar(cliente: &Client, banco_nome: &str) -> Result<Arc<Self>, String> {
+        let commits = cliente.database(banco_nome).collection::<Document>("commits_omega");
+        let indice = IndexModel::builder()
+            .keys(doc! { "account_id": 1, "idempotency_key": 1 })
+            .options(
+                IndexOptions::builder()
+                    .unique(true)
+                    .name("omega_commit_idempotencia".to_owned())
+                    .build(),
+            )
+            .build();
+        commits
+            .create_index(indice)
+            .await
+            .map_err(|erro| format!("Falha ao preparar idempotencia dos commits Omega: {erro}"))?;
+        Ok(Arc::new(Self { commits }))
+    }
+
+    pub async fn confirmar(&self, pedido: PedidoCommitOmega) -> Result<ResultadoCommitOmega, String> {
+        validar_pedido(&pedido)?;
+        let filtro = doc! {
+            "account_id": &pedido.account_id,
+            "idempotency_key": &pedido.idempotency_key
+        };
+        if let Some(existente) = self
+            .commits
+            .find_one(filtro.clone())
+            .await
+            .map_err(|_| "Falha ao consultar commit Omega".to_owned())?
+        {
+            return resultado_existente(&pedido, &existente);
+        }
+
+        let manifest = mongodb::bson::to_bson(&pedido.manifest)
+            .map_err(|_| "entrada:Manifesto nao pode ser convertido para BSON".to_owned())?;
+        let criado_em = i64::try_from(pedido.created_at_unix)
+            .map_err(|_| "entrada:Data do commit excede o limite suportado".to_owned())?;
+        let documento = doc! {
+            "account_id": &pedido.account_id,
+            "idempotency_key": &pedido.idempotency_key,
+            "manifest_hash": &pedido.manifest_hash,
+            "manifest": manifest,
+            "created_at_unix": criado_em,
+            "created_at": DateTime::from_millis(criado_em.saturating_mul(1000))
+        };
+
+        match self.commits.insert_one(documento).await {
+            Ok(_) => Ok(ResultadoCommitOmega {
+                confirmado: true,
+                repetido: false,
+                idempotency_key: pedido.idempotency_key,
+                manifest_hash: pedido.manifest_hash,
+            }),
+            Err(erro) if erro.to_string().contains("E11000") => {
+                let existente = self
+                    .commits
+                    .find_one(filtro)
+                    .await
+                    .map_err(|_| "Falha ao recuperar commit Omega concorrente".to_owned())?
+                    .ok_or_else(|| "Falha ao recuperar commit Omega concorrente".to_owned())?;
+                resultado_existente(&pedido, &existente)
+            }
+            Err(_) => Err("Falha ao persistir commit Omega".to_owned()),
+        }
+    }
+}
+
+fn validar_pedido(pedido: &PedidoCommitOmega) -> Result<(), String> {
+    if pedido.account_id.trim().is_empty() || pedido.account_id.len() > 256 {
+        return Err("entrada:account_id invalido".to_owned());
+    }
+    if !(16..=128).contains(&pedido.idempotency_key.len())
+        || !pedido.idempotency_key.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')
+        })
+    {
+        return Err("entrada:idempotency_key invalida".to_owned());
+    }
+    if pedido.manifest_hash.len() != 64
+        || !pedido.manifest_hash.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        return Err("entrada:manifest_hash invalido".to_owned());
+    }
+    if !pedido.manifest.is_object() {
+        return Err("entrada:manifest precisa ser um objeto JSON".to_owned());
+    }
+    let tamanho = serde_json::to_vec(&pedido.manifest)
+        .map_err(|_| "entrada:manifest invalido".to_owned())?
+        .len();
+    if tamanho > 4 * 1024 * 1024 {
+        return Err("entrada:manifest excede 4 MiB".to_owned());
+    }
+    Ok(())
+}
+
+fn resultado_existente(
+    pedido: &PedidoCommitOmega,
+    existente: &Document,
+) -> Result<ResultadoCommitOmega, String> {
+    let hash = existente
+        .get_str("manifest_hash")
+        .map_err(|_| "Registro de commit Omega inconsistente".to_owned())?;
+    if hash != pedido.manifest_hash {
+        return Err("conflito:Idempotency-Key ja utilizado com outro manifesto".to_owned());
+    }
+    Ok(ResultadoCommitOmega {
+        confirmado: true,
+        repetido: true,
+        idempotency_key: pedido.idempotency_key.clone(),
+        manifest_hash: pedido.manifest_hash.clone(),
+    })
+}
+
+#[cfg(test)]
+mod testes {
+    use super::{PedidoCommitOmega, validar_pedido};
+    use serde_json::json;
+
+    fn pedido() -> PedidoCommitOmega {
+        PedidoCommitOmega {
+            account_id: "conta-teste".to_owned(),
+            idempotency_key: "omega-commit-chave-0001".to_owned(),
+            manifest_hash: "a".repeat(64),
+            manifest: json!({"file_id":"arquivo-1","chunks":[]}),
+            created_at_unix: 1_800_000_000,
+        }
+    }
+
+    #[test]
+    fn valida_pedido_de_commit() {
+        assert!(validar_pedido(&pedido()).is_ok());
+    }
+
+    #[test]
+    fn rejeita_chave_de_idempotencia_curta() {
+        let mut valor = pedido();
+        valor.idempotency_key = "curta".to_owned();
+        assert!(validar_pedido(&valor).is_err());
+    }
+
+    #[test]
+    fn rejeita_hash_de_manifesto_invalido() {
+        let mut valor = pedido();
+        valor.manifest_hash = "xyz".to_owned();
+        assert!(validar_pedido(&valor).is_err());
+    }
+
+    #[test]
+    fn rejeita_manifesto_que_nao_e_objeto() {
+        let mut valor = pedido();
+        valor.manifest = json!([]);
+        assert!(validar_pedido(&valor).is_err());
+    }
+
+    #[test]
+    fn rejeita_account_id_vazio() {
+        let mut valor = pedido();
+        valor.account_id = " ".to_owned();
+        assert!(validar_pedido(&valor).is_err());
+    }
+}
