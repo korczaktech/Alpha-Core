@@ -32,7 +32,7 @@ A chave privada de servico do Omega deve ser independente das chaves privadas do
 }
 ```
 
-O Alpha Core valida formato e limites do envelope e persiste o manifesto sem receber chunks, plaintext ou chaves de criptografia.
+O Alpha Core valida formato, limites e o BLAKE3 do JSON canonico recebido e persiste o manifesto sem receber chunks, plaintext ou chaves de criptografia.
 
 ## Persistencia e idempotencia
 
