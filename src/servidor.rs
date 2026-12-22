@@ -1773,7 +1773,7 @@ mod testes {
     #[tokio::test]
     #[ignore = "Executado pela CI com MongoDB descartavel"]
     async fn callback_omega_real_valida_assinatura_autorizacao_e_persiste_idempotencia() {
-        use crate::armazenamento::ServicoArmazenamento;
+        use crate::armazenamento::{ServicoArmazenamento, serializar_manifesto_canonico};
         use axum::body::to_bytes;
         use mongodb::Client;
         use serde_json::{Value, json};
@@ -1808,7 +1808,8 @@ mod testes {
 
         let chave_idempotencia = "omega-http-idempotencia-0001";
         let criar_requisicao = |nonce: &str, manifest: Value| {
-            let manifest_hash = blake3::hash(&serde_json::to_vec(&manifest).unwrap()).to_hex().to_string();
+            let manifest_hash =
+                blake3::hash(&serializar_manifesto_canonico(&manifest).unwrap()).to_hex().to_string();
             let corpo = serde_json::to_vec(&json!({
                 "account_id": "conta-http-integracao",
                 "idempotency_key": chave_idempotencia,
