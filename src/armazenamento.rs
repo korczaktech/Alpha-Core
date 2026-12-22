@@ -109,8 +109,7 @@ fn validar_pedido(pedido: &PedidoCommitOmega) -> Result<(), String> {
     if !pedido.manifest.is_object() {
         return Err("entrada:manifest precisa ser um objeto JSON".to_owned());
     }
-    let serializado = serde_json::to_vec(&pedido.manifest)
-        .map_err(|_| "entrada:manifest invalido".to_owned())?;
+    let serializado = serde_json::to_vec(&pedido.manifest).map_err(|_| "entrada:manifest invalido".to_owned())?;
     if serializado.len() > 4 * 1024 * 1024 {
         return Err("entrada:manifest excede 4 MiB".to_owned());
     }
@@ -143,9 +142,7 @@ mod testes {
 
     fn pedido() -> PedidoCommitOmega {
         let manifest = json!({"file_id":"arquivo-1","chunks":[]});
-        let manifest_hash = blake3::hash(&serde_json::to_vec(&manifest).unwrap())
-            .to_hex()
-            .to_string();
+        let manifest_hash = blake3::hash(&serde_json::to_vec(&manifest).unwrap()).to_hex().to_string();
         PedidoCommitOmega {
             account_id: "conta-teste".to_owned(),
             idempotency_key: "omega-commit-chave-0001".to_owned(),
