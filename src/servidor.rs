@@ -1051,9 +1051,10 @@ async fn remover_referencia_omega(
     Json(pedido): Json<PedidoRemoverReferenciaOmega>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<RespostaErro>)> {
     if identidade.aplicativo != "vault"
-        || !identidade.permissoes.iter().any(|permissao| {
-            permissao == "omega:references:manage" || permissao == "admin:*"
-        })
+        || !identidade
+            .permissoes
+            .iter()
+            .any(|permissao| permissao == "omega:references:manage" || permissao == "admin:*")
     {
         return Err(resposta_evento(
             StatusCode::FORBIDDEN,
@@ -1062,15 +1063,16 @@ async fn remover_referencia_omega(
         ));
     }
     let servico = obter_armazenamento(&estado)?;
-    servico
-        .remover_referencia(&pedido.account_id, &pedido.file_id)
-        .await
-        .map_err(|_| resposta_evento(
+    let servico.remover_referencia(&pedido.account_id, &pedido.file_id).await.map_err(|_| {
+        resposta_evento(
             StatusCode::SERVICE_UNAVAILABLE,
             "referencia_omega_indisponivel",
             "Nao foi possivel remover a referencia logica no MongoDB",
-        ))?;
-    Ok(Json(serde_json::json!({"removida":true,"account_id":pedido.account_id,"file_id":pedido.file_id})))
+        )
+    })?;
+    Ok(Json(
+        serde_json::json!({"removida":true,"account_id":pedido.account_id,"file_id":pedido.file_id}),
+    ))
 }
 
 async fn registrar_commit_omega(
@@ -2045,9 +2047,7 @@ mod testes {
         assert_eq!(verificacao_json["account_id"], "conta-http-integracao");
         assert_eq!(verificacao_json["referenced_cas_ids"].as_array().unwrap().len(), 0);
 
-        let remocao = aplicacao.clone()
-            .oneshot(criar_requisicao_remocao("omega-gc-remove-nonce-0001"))
-            .await.unwrap();
+        let remocao = aplicacao.clone().oneshot(criar_requisicao_remocao("omega-gc-remove-nonce-0001")).await.unwrap();
         assert_eq!(remocao.status(), StatusCode::OK);
         let remocao_body = to_bytes(remocao.into_body(), 64 * 1024).await.unwrap();
         let remocao_json: Value = serde_json::from_slice(&remocao_body).unwrap();
