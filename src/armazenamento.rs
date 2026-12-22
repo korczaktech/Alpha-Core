@@ -458,8 +458,7 @@ impl ServicoArmazenamento {
             .count_documents(doc! { "generation_id": &generation_id })
             .await
             .map_err(|erro| format!("Falha ao contar referencias da nova geracao Omega: {erro}"))?;
-        let generation_count = i64::try_from(generation_count)
-            .map_err(|_| "Quantidade de referencias da geracao excedeu o limite".to_owned())?;
+        let generation_count = i64::try_from(generation_count).map_err(|_| "Quantidade de referencias da geracao excedeu o limite".to_owned())?;
         let publicado = self
             .referencias_meta
             .update_one(
@@ -754,8 +753,7 @@ impl ServicoArmazenamento {
             .count_documents(doc! { "generation_id": generation_id })
             .await
             .map_err(|erro| format!("Falha ao validar contagem da geracao Omega: {erro}"))?;
-        let count = i64::try_from(count)
-            .map_err(|_| "Quantidade de referencias da geracao excedeu o limite".to_owned())?;
+        let count = i64::try_from(count).map_err(|_| "Quantidade de referencias da geracao excedeu o limite".to_owned())?;
         let atualizado = self
             .referencias_meta
             .update_one(
@@ -824,9 +822,7 @@ impl ServicoArmazenamento {
         };
         match self.referencias.update_one(filtro, atualizacao).upsert(true).await {
             Ok(_) => self.atualizar_contagem_geracao(&generation_id).await,
-            Err(error) if error.to_string().contains("E11000") => {
-                self.atualizar_contagem_geracao(&generation_id).await
-            }
+            Err(error) if error.to_string().contains("E11000") => self.atualizar_contagem_geracao(&generation_id).await,
             Err(_) => Err("Falha ao atualizar referencias logicas Omega".to_owned()),
         }
     }
@@ -1294,7 +1290,10 @@ mod testes_integracao {
 
             assert!(servico.validar_checkpoint_eventos().await.is_err(), "{campo} ausente deve falhar fechado");
             assert!(
-                servico.verificar_referencias_lote("conta-checkpoint-degradado", std::slice::from_ref(&cas)).await.is_err(),
+                servico
+                    .verificar_referencias_lote("conta-checkpoint-degradado", std::slice::from_ref(&cas))
+                    .await
+                    .is_err(),
                 "GC deve ser bloqueado quando {campo} estiver ausente"
             );
 
