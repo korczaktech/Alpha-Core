@@ -2,6 +2,7 @@ const $=selector=>document.querySelector(selector);
 const all=selector=>Array.from(document.querySelectorAll(selector));
 const page=document.body.dataset.page||"overview";
 let auth=null;
+let perfilFundador=null;
 try{const saved=sessionStorage.getItem("alpha-core-console");if(saved)auth=JSON.parse(saved)}catch{sessionStorage.removeItem("alpha-core-console")}
 let base=(auth?.api||"https://api.alphacore.korczaktech.com.br").replace(/\/$/,"");
 const API="https://api.alphacore.korczaktech.com.br", STORE="alpha-core-console";const esc=v=>String(v??"—").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));const n=v=>Number(v||0).toLocaleString("pt-BR");const dt=v=>v?new Date(Number(v)*1000).toLocaleString("pt-BR"):"—";
