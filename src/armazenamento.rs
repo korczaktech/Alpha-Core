@@ -12,6 +12,7 @@ use serde_json::Value;
 pub struct ServicoArmazenamento {
     commits: Collection<Document>,
     referencias: Collection<Document>,
+    referencias_meta: Collection<Document>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -36,6 +37,7 @@ impl ServicoArmazenamento {
         let banco = cliente.database(banco_nome);
         let commits = banco.collection::<Document>("commits_omega");
         let referencias = banco.collection::<Document>("omega_referencias");
+        let referencias_meta = banco.collection::<Document>("omega_referencias_meta");
         let indice = IndexModel::builder()
             .keys(doc! { "account_id": 1, "idempotency_key": 1 })
             .options(IndexOptions::builder().unique(true).name("omega_commit_idempotencia".to_owned()).build())
@@ -52,13 +54,27 @@ impl ServicoArmazenamento {
             .create_index(indice_referencias)
             .await
             .map_err(|erro| format!("Falha ao preparar referencias logicas Omega: {erro}"))?;
-        let servico = Arc::new(Self { commits, referencias });
+        let servico = Arc::new(Self {
+            commits,
+            referencias,
+            referencias_meta,
+        });
         servico.reconstruir_referencias().await?;
         Ok(servico)
     }
 
     async fn reconstruir_referencias(&self) -> Result<(), String> {
         use futures_util::TryStreamExt;
+
+        if self
+            .referencias_meta
+            .find_one(doc! { "_id": "reconstrucao_v1" })
+            .await
+            .map_err(|_| "Falha ao consultar estado da migracao de referencias Omega".to_owned())?
+            .is_some()
+        {
+            return Ok(());
+        }
 
         let mut cursor = self
             .commits
@@ -88,6 +104,19 @@ impl ServicoArmazenamento {
                 &serde_json::to_value(manifest).map_err(|_| "Manifesto MongoDB invalido".to_owned())?,
                 u64::try_from(created_at_unix).map_err(|_| "Data de commit negativa".to_owned())?,
             ).await?;
+        }
+        let completed_at_unix = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| "Falha ao obter horario da migracao de referencias".to_owned())?
+            .as_secs();
+        match self.referencias_meta.insert_one(doc! {
+            "_id": "reconstrucao_v1",
+            "completed_at_unix": i64::try_from(completed_at_unix)
+                .map_err(|_| "Horario da migracao invalido".to_owned())?
+        }).await {
+            Ok(_) => {}
+            Err(error) if error.to_string().contains("E11000") => {}
+            Err(_) => return Err("Falha ao registrar migracao de referencias Omega".to_owned()),
         }
         Ok(())
     }
@@ -556,6 +585,11 @@ mod testes_integracao {
             .await
             .unwrap();
         assert!(removidas.is_empty());
+        cliente.database(&banco_nome)
+            .collection::<mongodb::bson::Document>("omega_referencias_meta")
+            .delete_one(mongodb::bson::doc! { "_id": "reconstrucao_v1" })
+            .await
+            .unwrap();
         let servico_reaberto = ServicoArmazenamento::conectar(&cliente, &banco_nome).await.unwrap();
         let apos_recuperacao = servico_reaberto
             .verificar_referencias_lote(
