@@ -153,10 +153,19 @@ impl ServicoArmazenamento {
         {
             return Err("entrada:account_id ou file_id invalido".to_owned());
         }
-        let timestamp = std::time::SystemTime::now()
+        let agora = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_err(|_| "Falha ao obter horario para tombstone".to_owned())?
             .as_secs();
+        let existente = self.referencias.find_one(doc! {
+            "account_id": account_id,
+            "file_id": file_id
+        }).await.map_err(|_| "Falha ao consultar referencia logica Omega".to_owned())?;
+        let ultima_atualizacao = existente
+            .and_then(|documento| documento.get_i64("updated_at_unix").ok())
+            .unwrap_or(0)
+            .max(0) as u64;
+        let timestamp = agora.max(ultima_atualizacao.saturating_add(1));
         let tombstone_key = format!("delete-{}", uuid::Uuid::new_v4());
         self.referencias.update_one(
             doc! { "account_id": account_id, "file_id": file_id },
