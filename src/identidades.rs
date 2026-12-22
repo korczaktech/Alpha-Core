@@ -31,6 +31,16 @@ struct DocumentoChave {
     #[serde(default)]
     sujeito: Option<String>,
     chave_publica: String,
+    #[serde(default)]
+    semente_privada_cifrada: Option<String>,
+    #[serde(default)]
+    semente_privada_salt: Option<String>,
+    #[serde(default)]
+    semente_privada_nonce: Option<String>,
+    #[serde(default)]
+    semente_privada_iteracoes: Option<u32>,
+    #[serde(default)]
+    semente_privada_algoritmo: Option<String>,
     estado: String,
     criada_em: DateTime,
     revogada_em: Option<DateTime>,
@@ -115,6 +125,27 @@ pub struct NovaChavePublica {
     #[serde(default)]
     pub sujeito: Option<String>,
     pub chave_publica: String,
+    #[serde(default)]
+    pub envelope_semente_privada: Option<EnvelopeSementePrivada>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct EnvelopeSementePrivada {
+    pub algoritmo: String,
+    pub salt_base64: String,
+    pub nonce_base64: String,
+    pub cifrado_base64: String,
+    pub iteracoes: u32,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct PerfilFundador {
+    pub aplicativo: String,
+    pub versao_aplicativo: String,
+    pub identificador_chave: String,
+    pub sujeito_fundador: String,
+    pub chave_publica: String,
+    pub semente_privada_cifrada: Option<EnvelopeSementePrivada>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -463,6 +494,11 @@ impl ServicoIdentidades {
             identificador: nova.identificador,
             sujeito,
             chave_publica: STANDARD.encode(bytes),
+            semente_privada_cifrada: nova.envelope_semente_privada.as_ref().map(|envelope| envelope.cifrado_base64.clone()),
+            semente_privada_salt: nova.envelope_semente_privada.as_ref().map(|envelope| envelope.salt_base64.clone()),
+            semente_privada_nonce: nova.envelope_semente_privada.as_ref().map(|envelope| envelope.nonce_base64.clone()),
+            semente_privada_iteracoes: nova.envelope_semente_privada.as_ref().map(|envelope| envelope.iteracoes),
+            semente_privada_algoritmo: nova.envelope_semente_privada.as_ref().map(|envelope| envelope.algoritmo.clone()),
             estado: "ativa".to_owned(),
             criada_em: DateTime::now(),
             revogada_em: None,
@@ -517,6 +553,44 @@ impl ServicoIdentidades {
             });
         }
         Ok(chaves)
+    }
+
+    pub async fn consultar_perfil_fundador(&self, aplicativo: &str, versao: &str) -> Result<Option<PerfilFundador>, String> {
+        let chave = self
+            .chaves
+            .find_one(doc! { "aplicativo": aplicativo, "estado": "ativa", "sujeito": { "$type": "string" } })
+            .sort(doc! { "criada_em": -1 })
+            .await
+            .map_err(|_| "Falha ao consultar perfil de chave do fundador".to_owned())?;
+        let Some(chave) = chave else {
+            return Ok(None);
+        };
+        let Some(sujeito) = chave.sujeito.as_deref() else {
+            return Ok(None);
+        };
+        if !self.fundador_autorizado(sujeito, aplicativo).await? {
+            return Ok(None);
+        }
+        let envelope = match (
+            chave.semente_privada_algoritmo,
+            chave.semente_privada_salt,
+            chave.semente_privada_nonce,
+            chave.semente_privada_cifrada,
+            chave.semente_privada_iteracoes,
+        ) {
+            (Some(algoritmo), Some(salt_base64), Some(nonce_base64), Some(cifrado_base64), Some(iteracoes)) => {
+                Some(EnvelopeSementePrivada { algoritmo, salt_base64, nonce_base64, cifrado_base64, iteracoes })
+            }
+            _ => None,
+        };
+        Ok(Some(PerfilFundador {
+            aplicativo: chave.aplicativo,
+            versao_aplicativo: versao.to_owned(),
+            identificador_chave: chave.identificador,
+            sujeito_fundador: sujeito.to_owned(),
+            chave_publica: chave.chave_publica,
+            semente_privada_cifrada: envelope,
+        }))
     }
 
     pub async fn registrar_nonce(&self, aplicativo: &str, identificador_chave: &str, nonce: &str, validade: std::time::Duration) -> Result<bool, String> {
@@ -613,6 +687,11 @@ impl ServicoIdentidades {
                 identificador: nova.identificador.clone(),
                 sujeito: Some(sujeito.to_owned()),
                 chave_publica: STANDARD.encode(bytes),
+                semente_privada_cifrada: nova.envelope_semente_privada.as_ref().map(|envelope| envelope.cifrado_base64.clone()),
+                semente_privada_salt: nova.envelope_semente_privada.as_ref().map(|envelope| envelope.salt_base64.clone()),
+                semente_privada_nonce: nova.envelope_semente_privada.as_ref().map(|envelope| envelope.nonce_base64.clone()),
+                semente_privada_iteracoes: nova.envelope_semente_privada.as_ref().map(|envelope| envelope.iteracoes),
+                semente_privada_algoritmo: nova.envelope_semente_privada.as_ref().map(|envelope| envelope.algoritmo.clone()),
                 estado: "ativa".to_owned(),
                 criada_em: agora,
                 revogada_em: None,
