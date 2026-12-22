@@ -77,6 +77,16 @@ jobs:
           MONGODB_URI_TESTE: mongodb://127.0.0.1:27017
         run: cargo test armazenamento::testes_integracao::checkpoint_degradado_sem_hash_ou_contagem_bloqueia_gc -- --ignored
 
+      - name: Test atomic reference generation during concurrent GC verification
+        env:
+          MONGODB_URI_TESTE: mongodb://127.0.0.1:27017
+        run: cargo test armazenamento::testes_integracao::consulta_concorrente_preserva_geracao_ativa_ate_promocao -- --ignored
+
+      - name: Test distributed reference lock across Alpha Core instances
+        env:
+          MONGODB_URI_TESTE: mongodb://127.0.0.1:27017
+        run: cargo test armazenamento::testes_integracao::lock_distribuido_serializa_instancias_alpha_core -- --ignored
+
       - name: Test Omega historical tombstone reconciliation in MongoDB
         env:
           MONGODB_URI_TESTE: mongodb://127.0.0.1:27017
