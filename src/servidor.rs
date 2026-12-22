@@ -1971,6 +1971,44 @@ mod testes {
                 .unwrap()
         };
 
+        let criar_requisicao_remocao = |nonce: &str| {
+            let corpo = serde_json::to_vec(&json!({
+                "account_id": "conta-http-integracao",
+                "file_id": "arquivo-http-integracao"
+            }))
+            .unwrap();
+            let data = agora.to_string();
+            let caminho = "/api/v1/armazenamento/referencias/remover";
+            let conteudo = montar_conteudo_assinado(
+                PartesAssinatura {
+                    metodo: "POST",
+                    caminho,
+                    aplicativo: "vault",
+                    versao: "1.0.0",
+                    identificador_chave: "omega-http-test-key",
+                    data: &data,
+                    nonce,
+                    token: &token,
+                },
+                &corpo,
+            );
+            let assinatura = STANDARD.encode(chave.sign(&conteudo).to_bytes());
+            Request::builder()
+                .method("POST")
+                .uri(caminho)
+                .header("authorization", format!("Bearer {token}"))
+                .header("x-aplicativo", "vault")
+                .header("x-versao-aplicativo", "1.0.0")
+                .header("x-chave-id", "omega-http-test-key")
+                .header("x-data-assinatura", data)
+                .header("x-nonce", nonce)
+                .header("x-versao-assinatura", "1")
+                .header("x-assinatura", assinatura)
+                .header("content-type", "application/json")
+                .body(Body::from(corpo))
+                .unwrap()
+        };
+
         let manifesto = json!({
             "file_id": "arquivo-http-integracao",
             "file_name": "integracao.bin",
@@ -2001,6 +2039,14 @@ mod testes {
         let verificacao_json: Value = serde_json::from_slice(&verificacao_body).unwrap();
         assert_eq!(verificacao_json["account_id"], "conta-http-integracao");
         assert_eq!(verificacao_json["referenced_cas_ids"].as_array().unwrap().len(), 0);
+
+        let remocao = aplicacao.clone()
+            .oneshot(criar_requisicao_remocao("omega-gc-remove-nonce-0001"))
+            .await.unwrap();
+        assert_eq!(remocao.status(), StatusCode::OK);
+        let remocao_body = to_bytes(remocao.into_body(), 64 * 1024).await.unwrap();
+        let remocao_json: Value = serde_json::from_slice(&remocao_body).unwrap();
+        assert_eq!(remocao_json["removida"], true);
 
         let repetida = aplicacao
             .clone()
