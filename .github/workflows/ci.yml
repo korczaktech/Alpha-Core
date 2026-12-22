@@ -57,5 +57,10 @@ jobs:
           MONGODB_URI_TESTE: mongodb://127.0.0.1:27017
         run: cargo test armazenamento::testes_integracao::persiste_commit_mongo_idempotente_e_rejeita_colisao -- --ignored
 
+      - name: Test Omega callback through Alpha Core HTTP and MongoDB
+        env:
+          MONGODB_URI_TESTE: mongodb://127.0.0.1:27017
+        run: cargo test servidor::testes::callback_omega_real_valida_assinatura_autorizacao_e_persiste_idempotencia -- --ignored
+
       - name: Build release binary
         run: cargo build --workspace --release
