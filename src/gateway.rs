@@ -12,6 +12,7 @@ use axum::http::{
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 
+use crate::armazenamento::ServicoArmazenamento;
 use crate::configuracao::Configuracao;
 use crate::eventos::ServicoEventos;
 use crate::identidades::ServicoIdentidades;
@@ -29,6 +30,7 @@ pub struct EstadoAplicacao {
     pub configuracao: Arc<Configuracao>,
     pub limitador: Arc<Limitador>,
     pub protetor_repeticao: Arc<ProtetorRepeticao>,
+    pub armazenamento: Option<Arc<ServicoArmazenamento>>,
     pub eventos: Option<Arc<ServicoEventos>>,
     pub sincronizacao: Option<Arc<ServicoSincronizacao>>,
     pub telemetria: Option<Arc<ServicoTelemetria>>,
@@ -41,11 +43,17 @@ impl EstadoAplicacao {
             configuracao: Arc::new(configuracao),
             limitador: Arc::new(Limitador::novo()),
             protetor_repeticao: Arc::new(ProtetorRepeticao::novo()),
+            armazenamento: None,
             eventos: None,
             sincronizacao: None,
             telemetria: None,
             identidades: None,
         }
+    }
+
+    pub fn com_armazenamento(mut self, armazenamento: Arc<ServicoArmazenamento>) -> Self {
+        self.armazenamento = Some(armazenamento);
+        self
     }
 
     pub fn com_eventos(mut self, eventos: Arc<ServicoEventos>) -> Self {
