@@ -221,8 +221,14 @@ impl ServicoArmazenamento {
         }
 
         self.garantir_sequencias_eventos().await?;
+        let sequencias_temporarias = self
+            .eventos
+            .count_documents(doc! { "sequence": { "$lt": 0 } })
+            .await
+            .map_err(|_| "Falha ao verificar sequencias temporarias Omega".to_owned())?
+            > 0;
         let mut commits_pendentes = self.commits.find(doc! {}).await.map_err(|_| "Falha ao reconciliar commits Omega".to_owned())?;
-        let mut houve_reconciliacao = false;
+        let mut houve_reconciliacao = sequencias_temporarias;
         while let Some(documento) = commits_pendentes
             .try_next()
             .await
