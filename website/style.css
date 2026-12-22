@@ -25,7 +25,7 @@
 .instance-toolbar{display:flex;align-items:flex-end;justify-content:space-between;gap:20px;padding:15px 0 18px;border-top:1px solid #39332b;border-bottom:1px solid #39332b}
 .instance-toolbar>div{display:grid;grid-template-columns:auto minmax(180px,250px);align-items:center;gap:7px 14px}
 .instance-toolbar label{color:#d7cbbb;font-size:12px}
-.instance-toolbar select{height:34px;padding:0 10px;border:1px solid #494136;background:#211d18;color:#e8e0d5;font:12px inherit}
+.instance-toolbar select{height:34px;padding:0 10px;border:1px solid #494136;background:#211d18;color:#e8e0d5;font:12px system-ui,sans-serif}
 .instance-toolbar select:disabled{opacity:.72;cursor:not-allowed}
 .instance-toolbar small{grid-column:2;color:#93897c;font-size:10px}
 .scope-label{color:#b49a73;font-size:11px}
