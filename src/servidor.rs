@@ -1882,7 +1882,12 @@ mod testes {
             sujeito: "omega-service".to_owned(),
             aplicativo: "vault".to_owned(),
             identificador_chave: "omega-http-test-key".to_owned(),
-            permissoes: vec!["gateway:acessar".to_owned(), "omega:commit:all".to_owned(), "omega:gc:verify".to_owned()],
+            permissoes: vec![
+                "gateway:acessar".to_owned(),
+                "omega:commit:all".to_owned(),
+                "omega:gc:verify".to_owned(),
+                "omega:references:manage".to_owned(),
+            ],
             expira_em: agora + 300,
             emissor: "korczaktech".to_owned(),
             audiencia: "alpha-core".to_owned(),
