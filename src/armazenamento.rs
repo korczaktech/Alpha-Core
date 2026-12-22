@@ -761,6 +761,53 @@ mod testes_integracao {
             .await
             .unwrap();
         assert!(removidas.is_empty());
+
+        let agora = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let manifesto_inicial = json!({
+            "file_id": "arquivo-concorrente",
+            "chunks": [{
+                "cas_id": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+            }]
+        });
+        let pedido_inicial = PedidoCommitOmega {
+            account_id: "conta-integracao".to_owned(),
+            idempotency_key: "omega-concorrencia-inicial-0001".to_owned(),
+            manifest_hash: blake3::hash(&serializar_manifesto_canonico(&manifesto_inicial).unwrap()).to_hex().to_string(),
+            manifest: manifesto_inicial,
+            created_at_unix: agora.saturating_sub(20),
+        };
+        servico.confirmar(pedido_inicial).await.unwrap();
+        let manifesto_atualizado = json!({
+            "file_id": "arquivo-concorrente",
+            "chunks": [{
+                "cas_id": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+            }]
+        });
+        let pedido_atualizado = PedidoCommitOmega {
+            account_id: "conta-integracao".to_owned(),
+            idempotency_key: "omega-concorrencia-atualizacao-0002".to_owned(),
+            manifest_hash: blake3::hash(&serializar_manifesto_canonico(&manifesto_atualizado).unwrap()).to_hex().to_string(),
+            manifest: manifesto_atualizado,
+            created_at_unix: agora.saturating_sub(1),
+        };
+        let (atualizacao, remocao) = tokio::join!(
+            servico.confirmar(pedido_atualizado),
+            servico.remover_referencia("conta-integracao", "arquivo-concorrente")
+        );
+        atualizacao.unwrap();
+        remocao.unwrap();
+        let apos_concorrencia = servico
+            .verificar_referencias_lote(
+                "conta-integracao",
+                &["dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd".to_owned()],
+            )
+            .await
+            .unwrap();
+        assert!(apos_concorrencia.is_empty());
+
         cliente
             .database(&banco_nome)
             .collection::<mongodb::bson::Document>("omega_referencias_meta")
