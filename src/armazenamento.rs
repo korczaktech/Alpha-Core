@@ -453,6 +453,7 @@ impl ServicoArmazenamento {
                 }
             }
         }
+        self.validar_checkpoint_eventos().await?;
         let generation_count = self
             .referencias
             .count_documents(doc! { "generation_id": &generation_id })
