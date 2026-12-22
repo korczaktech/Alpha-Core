@@ -461,7 +461,8 @@ impl ServicoArmazenamento {
             }
             cas_ids.insert(cas.to_ascii_lowercase());
         }
-        let sequence = self.registrar_evento_manifesto(account_id, idempotency_key, manifest_hash, manifest, created_at_unix)
+        let sequence = self
+            .registrar_evento_manifesto(account_id, idempotency_key, manifest_hash, manifest, created_at_unix)
             .await?;
         let timestamp = i64::try_from(created_at_unix).map_err(|_| "entrada:Data do commit excede o limite suportado".to_owned())?;
         let filtro = doc! {
@@ -1091,13 +1092,16 @@ mod testes_integracao {
             .unwrap()
             .unwrap();
         assert!(evento_novo.get_i64("sequence").unwrap() > evento_antigo.get_i64("sequence").unwrap());
-        let referencias_sequenciais = servico_reaberto.verificar_referencias_lote(
-            "conta-sequencia",
-            &[
-                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned(),
-                "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".to_owned(),
-            ],
-        ).await.unwrap();
+        let referencias_sequenciais = servico_reaberto
+            .verificar_referencias_lote(
+                "conta-sequencia",
+                &[
+                    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned(),
+                    "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".to_owned(),
+                ],
+            )
+            .await
+            .unwrap();
         assert_eq!(
             referencias_sequenciais,
             vec!["bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".to_owned()]
@@ -1107,10 +1111,9 @@ mod testes_integracao {
             "file_id": "arquivo-crash-commit",
             "chunks": [{ "cas_id": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc" }]
         });
-        let hash_commit_sem_evento =
-            blake3::hash(&serializar_manifesto_canonico(&manifesto_commit_sem_evento).unwrap())
-                .to_hex()
-                .to_string();
+        let hash_commit_sem_evento = blake3::hash(&serializar_manifesto_canonico(&manifesto_commit_sem_evento).unwrap())
+            .to_hex()
+            .to_string();
         servico_reaberto
             .commits
             .insert_one(mongodb::bson::doc! {
@@ -1123,10 +1126,10 @@ mod testes_integracao {
             .await
             .unwrap();
         let servico_recuperado = ServicoArmazenamento::conectar(&cliente, &banco_nome).await.unwrap();
-        let referencias_recuperadas = servico_recuperado.verificar_referencias_lote(
-            "conta-crash",
-            &["cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc".to_owned()],
-        ).await.unwrap();
+        let referencias_recuperadas = servico_recuperado
+            .verificar_referencias_lote("conta-crash", &["cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc".to_owned()])
+            .await
+            .unwrap();
         assert_eq!(
             referencias_recuperadas,
             vec!["cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc".to_owned()]
