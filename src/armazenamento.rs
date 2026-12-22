@@ -187,38 +187,66 @@ impl ServicoArmazenamento {
         if account_id.trim().is_empty() || account_id.len() > 256 || file_id.trim().is_empty() || file_id.len() > 128 {
             return Err("entrada:account_id ou file_id invalido".to_owned());
         }
-        let agora = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_err(|_| "Falha ao obter horario para tombstone".to_owned())?
-            .as_secs();
-        let existente = self
-            .referencias
-            .find_one(doc! {
-                "account_id": account_id,
-                "file_id": file_id
-            })
-            .await
-            .map_err(|_| "Falha ao consultar referencia logica Omega".to_owned())?;
-        let ultima_atualizacao = existente.and_then(|documento| documento.get_i64("updated_at_unix").ok()).unwrap_or(0).max(0) as u64;
-        let timestamp = agora.max(ultima_atualizacao.saturating_add(1));
-        let tombstone_key = format!("delete-{}", uuid::Uuid::new_v4());
-        self.referencias
-            .update_one(
-                doc! { "account_id": account_id, "file_id": file_id },
-                doc! { "$set": {
+
+        for _ in 0..16 {
+            let existente = self
+                .referencias
+                .find_one(doc! { "account_id": account_id, "file_id": file_id })
+                .await
+                .map_err(|_| "Falha ao consultar referencia logica Omega".to_owned())?;
+
+            let filtro = if let Some(documento) = &existente {
+                let versao = documento
+                    .get_i64("updated_at_unix")
+                    .map_err(|_| "Referencia logica sem versao consistente".to_owned())?;
+                let chave = documento
+                    .get_str("idempotency_key")
+                    .map_err(|_| "Referencia logica sem chave consistente".to_owned())?;
+                doc! {
+                    "account_id": account_id,
+                    "file_id": file_id,
+                    "updated_at_unix": versao,
+                    "idempotency_key": chave
+                }
+            } else {
+                doc! { "account_id": account_id, "file_id": file_id }
+            };
+
+            let agora = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_err(|_| "Falha ao obter horario para tombstone".to_owned())?
+                .as_secs();
+            let ultima_atualizacao = existente
+                .as_ref()
+                .and_then(|documento| documento.get_i64("updated_at_unix").ok())
+                .unwrap_or(0)
+                .max(0) as u64;
+            let timestamp = agora.max(ultima_atualizacao.saturating_add(1));
+            let tombstone_key = format!("delete-{}", uuid::Uuid::new_v4());
+            let atualizacao = doc! {
+                "$set": {
                     "account_id": account_id,
                     "file_id": file_id,
                     "idempotency_key": tombstone_key,
                     "manifest_hash": "",
                     "cas_ids": [],
-                    "updated_at_unix": i64::try_from(timestamp).map_err(|_| "Horario invalido".to_owned())?,
+                    "updated_at_unix": i64::try_from(timestamp)
+                        .map_err(|_| "Horario invalido".to_owned())?,
                     "deleted": true
-                }},
-            )
-            .upsert(true)
-            .await
-            .map_err(|_| "Falha ao remover referencia logica Omega".to_owned())?;
-        Ok(())
+                }
+            };
+
+            match self.referencias.update_one(filtro, atualizacao).upsert(true).await {
+                Ok(resultado) if resultado.matched_count == 1 || resultado.upserted_id.is_some() => {
+                    return Ok(());
+                }
+                Ok(_) => continue,
+                Err(erro) if erro.to_string().contains("E11000") => continue,
+                Err(_) => return Err("Falha ao remover referencia logica Omega".to_owned()),
+            }
+        }
+
+        Err("Conflito concorrente ao remover referencia logica Omega".to_owned())
     }
 
     pub async fn verificar_referencias_lote(&self, account_id: &str, cas_ids: &[String]) -> Result<Vec<String>, String> {
