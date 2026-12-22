@@ -1340,6 +1340,8 @@ mod testes_integracao {
     #[tokio::test]
     #[ignore = "Executado pela CI com MongoDB descartavel"]
     async fn lock_distribuido_serializa_instancias_alpha_core() {
+        use mongodb::bson::doc;
+
         let uri = std::env::var("MONGODB_URI_TESTE").unwrap();
         let cliente = Client::with_uri_str(&uri).await.unwrap();
         let banco_nome = format!("ac_omega_lock_{}", uuid::Uuid::new_v4());
