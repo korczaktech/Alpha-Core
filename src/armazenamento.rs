@@ -249,3 +249,66 @@ mod testes {
         assert!(validar_pedido(&valor).is_err());
     }
 }
+#[cfg(test)]
+mod testes_integracao {
+    use super::{PedidoCommitOmega, ServicoArmazenamento, serializar_manifesto_canonico};
+    use mongodb::Client;
+    use serde_json::json;
+
+    #[tokio::test]
+    #[ignore = "Executado pela CI com MongoDB descartavel"]
+    async fn persiste_commit_mongo_idempotente_e_rejeita_colisao() {
+        let uri = std::env::var("MONGODB_URI_TESTE").unwrap();
+        let cliente = Client::with_uri_str(&uri).await.unwrap();
+        let banco_nome = format!("alpha_core_omega_ci_{}", uuid::Uuid::new_v4());
+        let servico = ServicoArmazenamento::conectar(&cliente, &banco_nome)
+            .await
+            .unwrap();
+        let manifest = json!({
+            "file_id": "arquivo-integracao",
+            "file_name": "integracao.bin",
+            "content_type": "application/octet-stream",
+            "size": 0,
+            "chunks": []
+        });
+        let manifest_hash = blake3::hash(&serializar_manifesto_canonico(&manifest).unwrap())
+            .to_hex()
+            .to_string();
+        let pedido = PedidoCommitOmega {
+            account_id: "conta-integracao".to_owned(),
+            idempotency_key: "omega-integracao-chave-0001".to_owned(),
+            manifest_hash,
+            manifest,
+            created_at_unix: 1_800_000_000,
+        };
+
+        let primeiro = servico.confirmar(pedido.clone()).await.unwrap();
+        let repetido = servico.confirmar(pedido.clone()).await.unwrap();
+        assert!(primeiro.confirmado);
+        assert!(!primeiro.repetido);
+        assert!(repetido.confirmado);
+        assert!(repetido.repetido);
+
+        let mut conflito = pedido;
+        conflito.manifest = json!({
+            "file_id": "arquivo-diferente",
+            "file_name": "integracao.bin",
+            "content_type": "application/octet-stream",
+            "size": 0,
+            "chunks": []
+        });
+        conflito.manifest_hash =
+            blake3::hash(&serializar_manifesto_canonico(&conflito.manifest).unwrap())
+                .to_hex()
+                .to_string();
+        assert!(
+            servico
+                .confirmar(conflito)
+                .await
+                .unwrap_err()
+                .contains("conflito:")
+        );
+
+        cliente.database(&banco_nome).drop().await.unwrap();
+    }
+}
