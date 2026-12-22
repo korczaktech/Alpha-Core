@@ -104,8 +104,8 @@ function connect(){
    await guardarChavePrivada(privada);
    const data=await loginAssinado({});
    auth={...candidate,token:data.jwt_administrativo};
-   sessionStorage.setItem(STORE,JSON.stringify(auth));
    if(envelopeNovo)await signed("/api/v1/privado/identidades/semente",envelopeNovo);
+   sessionStorage.setItem(STORE,JSON.stringify(auth));
    form.elements.namedItem("seed").value="";
    form.elements.namedItem("vaultPassword").value="";
    message.textContent=(envelopeNovo?"Semente cifrada e salva no MongoDB. ":"")+"Login concluído. Sessão válida até "+new Date(data.expira_em_unix*1000).toLocaleString("pt-BR")+".";
