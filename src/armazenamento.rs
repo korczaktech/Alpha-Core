@@ -15,6 +15,7 @@ pub struct ServicoArmazenamento {
     referencias_meta: Collection<Document>,
     eventos: Collection<Document>,
     sequencias: Collection<Document>,
+    locks: Collection<Document>,
     operacoes: Arc<tokio::sync::Mutex<()>>,
 }
 
@@ -43,6 +44,7 @@ impl ServicoArmazenamento {
         let referencias_meta = banco.collection::<Document>("omega_referencias_meta");
         let eventos = banco.collection::<Document>("omega_referencias_eventos");
         let sequencias = banco.collection::<Document>("omega_referencias_sequencias");
+        let locks = banco.collection::<Document>("omega_locks");
         let indice_eventos = IndexModel::builder()
             .keys(doc! { "account_id": 1, "file_id": 1, "updated_at_unix": 1, "idempotency_key": 1 })
             .options(IndexOptions::builder().name("omega_eventos_ordem".to_owned()).build())
@@ -73,27 +75,109 @@ impl ServicoArmazenamento {
             .create_index(indice)
             .await
             .map_err(|erro| format!("Falha ao preparar idempotencia dos commits Omega: {erro}"))?;
+        let _ = referencias.drop_index("omega_referencia_arquivo").await;
         let indice_referencias = IndexModel::builder()
-            .keys(doc! { "account_id": 1, "file_id": 1 })
-            .options(IndexOptions::builder().unique(true).name("omega_referencia_arquivo".to_owned()).build())
+            .keys(doc! { "account_id": 1, "file_id": 1, "generation_id": 1 })
+            .options(IndexOptions::builder().unique(true).name("omega_referencia_arquivo_geracao".to_owned()).build())
             .build();
         referencias
             .create_index(indice_referencias)
             .await
-            .map_err(|erro| format!("Falha ao preparar referencias logicas Omega: {erro}"))?;
+            .map_err(|erro| format!("Falha ao preparar referencias logicas por geracao Omega: {erro}"))?;
         let servico = Arc::new(Self {
             commits,
             referencias,
             referencias_meta,
             eventos,
             sequencias,
+            locks,
             operacoes: Arc::new(tokio::sync::Mutex::new(())),
         });
         servico.reconstruir_referencias().await?;
         Ok(servico)
     }
 
+    async fn adquirir_bloqueio_distribuido(&self) -> Result<String, String> {
+        let owner = uuid::Uuid::new_v4().to_string();
+        let now = i64::try_from(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_err(|_| "Relogio do sistema invalido para lock Omega".to_owned())?
+                .as_secs(),
+        )
+        .map_err(|_| "Horario excedeu o limite para lock Omega".to_owned())?;
+        let resultado = self.locks
+            .find_one_and_update(
+                doc! {
+                    "_id": "omega_references",
+                    "$or": [
+                        { "expires_at_unix": { "$lte": now } },
+                        { "expires_at_unix": { "$exists": false } }
+                    ]
+                },
+                doc! { "$set": {
+                    "owner_id": &owner,
+                    "expires_at_unix": now.saturating_add(900)
+                }},
+            )
+            .upsert(true)
+            .return_document(ReturnDocument::After)
+            .await;
+        match resultado {
+            Ok(Some(documento)) if documento.get_str("owner_id").ok() == Some(owner.as_str()) => Ok(owner),
+            Ok(_) => Err("Lock distribuido Omega nao foi confirmado".to_owned()),
+            Err(erro) if erro.to_string().contains("E11000") => Err("Outra instancia do Alpha Core esta executando uma operacao Omega exclusiva".to_owned()),
+            Err(erro) => Err(format!("Falha ao adquirir lock distribuido Omega: {erro}")),
+        }
+    }
+
+    async fn liberar_bloqueio_distribuido(&self, owner: &str) -> Result<(), String> {
+        let resultado = self.locks
+            .update_one(
+                doc! { "_id": "omega_references", "owner_id": owner },
+                doc! { "$unset": { "owner_id": "", "expires_at_unix": "" } },
+            )
+            .await
+            .map_err(|erro| format!("Falha ao liberar lock distribuido Omega: {erro}"))?;
+        if resultado.matched_count != 1 {
+            return Err("Lock distribuido Omega expirou ou mudou de proprietario".to_owned());
+        }
+        Ok(())
+    }
+
+    async fn executar_com_lock_distribuido<T, F>(&self, operacao: F) -> Result<T, String>
+    where
+        F: std::future::Future<Output = Result<T, String>>,
+    {
+        let owner = self.adquirir_bloqueio_distribuido().await?;
+        let resultado = operacao.await;
+        let liberacao = self.liberar_bloqueio_distribuido(&owner).await;
+        match (resultado, liberacao) {
+            (Ok(valor), Ok(())) => Ok(valor),
+            (Err(erro), _) => Err(erro),
+            (Ok(_), Err(erro)) => Err(erro),
+        }
+    }
+
+    async fn geracao_ativa(&self) -> Result<String, String> {
+        let metadata = self.referencias_meta
+            .find_one(doc! { "_id": "eventos_v1" })
+            .await
+            .map_err(|erro| format!("Falha ao consultar geracao ativa Omega: {erro}"))?
+            .ok_or_else(|| "Metadata eventos_v1 ausente; GC bloqueado".to_owned())?;
+        let generation = metadata.get_str("active_generation")
+            .map_err(|_| "active_generation ausente ou invalida; GC bloqueado".to_owned())?;
+        if generation.trim().is_empty() {
+            return Err("active_generation vazia; GC bloqueado".to_owned());
+        }
+        Ok(generation.to_owned())
+    }
+
     async fn reconstruir_referencias(&self) -> Result<(), String> {
+        self.executar_com_lock_distribuido(self.reconstruir_referencias_bloqueado()).await
+    }
+
+    async fn reconstruir_referencias_bloqueado(&self) -> Result<(), String> {
         use futures_util::TryStreamExt;
 
         let migracao = self
@@ -307,10 +391,7 @@ impl ServicoArmazenamento {
             }
         }
         self.validar_checkpoint_eventos().await?;
-        self.referencias
-            .delete_many(doc! {})
-            .await
-            .map_err(|_| "Falha ao limpar visao materializada de referencias Omega".to_owned())?;
+        let generation_id = uuid::Uuid::new_v4().to_string();
         let mut eventos = self
             .eventos
             .find(doc! {})
@@ -330,11 +411,13 @@ impl ServicoArmazenamento {
             let filtro = doc! {
                 "account_id": account_id,
                 "file_id": file_id,
+                "generation_id": &generation_id,
                 "sequence": { "$lt": sequence }
             };
             let atualizacao = doc! { "$set": {
                 "account_id": account_id,
                 "file_id": file_id,
+                "generation_id": &generation_id,
                 "idempotency_key": idempotency_key,
                 "manifest_hash": evento.get_str("manifest_hash").unwrap_or(""),
                 "cas_ids": evento.get_array("cas_ids").cloned().unwrap_or_default(),
@@ -347,6 +430,16 @@ impl ServicoArmazenamento {
                 Err(erro) if erro.to_string().contains("E11000") => {}
                 Err(_) => return Err("Falha ao materializar historico de referencias Omega".to_owned()),
             }
+        }
+        let publicado = self.referencias_meta
+            .update_one(
+                doc! { "_id": "eventos_v1" },
+                doc! { "$set": { "active_generation": &generation_id } },
+            )
+            .await
+            .map_err(|erro| format!("Falha ao publicar geracao de referencias Omega: {erro}"))?;
+        if publicado.matched_count != 1 {
+            return Err("Checkpoint eventos_v1 ausente ao publicar geracao; GC bloqueado".to_owned());
         }
         Ok(())
     }
@@ -654,15 +747,18 @@ impl ServicoArmazenamento {
             .registrar_evento_manifesto(account_id, idempotency_key, manifest_hash, manifest, created_at_unix)
             .await?;
         let timestamp = i64::try_from(created_at_unix).map_err(|_| "entrada:Data do commit excede o limite suportado".to_owned())?;
+        let generation_id = self.geracao_ativa().await?;
         let filtro = doc! {
             "account_id": account_id,
             "file_id": file_id,
+            "generation_id": &generation_id,
             "sequence": { "$lt": sequence }
         };
         let atualizacao = doc! {
             "$set": {
                 "account_id": account_id,
                 "file_id": file_id,
+                "generation_id": &generation_id,
                 "idempotency_key": idempotency_key,
                 "manifest_hash": manifest_hash,
                 "cas_ids": cas_ids.into_iter().collect::<Vec<_>>(),
@@ -681,6 +777,7 @@ impl ServicoArmazenamento {
     pub async fn remover_referencia(&self, account_id: &str, file_id: &str) -> Result<(), String> {
         let _operacao = self.operacoes.lock().await;
         self.validar_checkpoint_eventos().await?;
+        let generation_id = self.geracao_ativa().await?;
         if account_id.trim().is_empty() || account_id.len() > 256 || file_id.trim().is_empty() || file_id.len() > 128 {
             return Err("entrada:account_id ou file_id invalido".to_owned());
         }
@@ -688,7 +785,7 @@ impl ServicoArmazenamento {
         for _ in 0..16 {
             let existente = self
                 .referencias
-                .find_one(doc! { "account_id": account_id, "file_id": file_id })
+                .find_one(doc! { "account_id": account_id, "file_id": file_id, "generation_id": &generation_id })
                 .await
                 .map_err(|_| "Falha ao consultar referencia logica Omega".to_owned())?;
 
@@ -699,10 +796,11 @@ impl ServicoArmazenamento {
                 doc! {
                     "account_id": account_id,
                     "file_id": file_id,
+                    "generation_id": &generation_id,
                     "sequence": sequence
                 }
             } else {
-                doc! { "account_id": account_id, "file_id": file_id }
+                doc! { "account_id": account_id, "file_id": file_id, "generation_id": &generation_id }
             };
 
             let agora = std::time::SystemTime::now()
@@ -733,6 +831,7 @@ impl ServicoArmazenamento {
                 "$set": {
                     "account_id": account_id,
                     "file_id": file_id,
+                    "generation_id": &generation_id,
                     "idempotency_key": tombstone_key,
                     "manifest_hash": "",
                     "cas_ids": [],
@@ -761,7 +860,8 @@ impl ServicoArmazenamento {
         use std::collections::BTreeSet;
 
         let _operacao = self.operacoes.lock().await;
-        self.reconstruir_referencias().await?;
+        self.validar_checkpoint_eventos().await?;
+        let generation_id = self.geracao_ativa().await?;
         if account_id.trim().is_empty() || account_id.len() > 256 {
             return Err("entrada:account_id invalido".to_owned());
         }
@@ -774,6 +874,7 @@ impl ServicoArmazenamento {
         let valores = cas_ids.iter().map(|cas| cas.to_ascii_lowercase()).collect::<Vec<_>>();
         let filtro = doc! {
             "account_id": account_id,
+            "generation_id": &generation_id,
             "deleted": { "$ne": true },
             "cas_ids": { "$in": &valores }
         };
