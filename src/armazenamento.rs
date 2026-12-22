@@ -125,7 +125,7 @@ impl ServicoArmazenamento {
                     &valor,
                     u64::try_from(timestamp).map_err(|_| "Data de commit negativa".to_owned())?,
                 )
-                    .await?;
+                .await?;
             }
 
             for documento in snapshots {
@@ -138,12 +138,7 @@ impl ServicoArmazenamento {
                 let cas_ids = documento.get_array("cas_ids").map_err(|_| "Referencia legada sem CAS".to_owned())?;
                 let cas_ids = cas_ids
                     .iter()
-                    .map(|valor| {
-                        valor
-                            .as_str()
-                            .map(str::to_owned)
-                            .ok_or_else(|| "CAS invalido em referencia legada".to_owned())
-                    })
+                    .map(|valor| valor.as_str().map(str::to_owned).ok_or_else(|| "CAS invalido em referencia legada".to_owned()))
                     .collect::<Result<Vec<_>, _>>()?;
                 let deleted = documento.get_bool("deleted").unwrap_or(false);
                 let manifest_hash = documento.get_str("manifest_hash").unwrap_or("");
@@ -158,7 +153,7 @@ impl ServicoArmazenamento {
                     "updated_at_unix": timestamp,
                     "deleted": deleted
                 })
-                    .await?;
+                .await?;
             }
 
             self.referencias_meta
@@ -251,7 +246,8 @@ impl ServicoArmazenamento {
             "cas_ids": cas_ids.into_iter().collect::<Vec<_>>(),
             "updated_at_unix": timestamp,
             "deleted": false
-        }).await
+        })
+        .await
     }
 
     async fn atualizar_referencia(
@@ -364,7 +360,8 @@ impl ServicoArmazenamento {
                 "updated_at_unix": i64::try_from(timestamp)
                     .map_err(|_| "Horario invalido".to_owned())?,
                 "deleted": true
-            }).await?;
+            })
+            .await?;
             let atualizacao = doc! {
                 "$set": {
                     "account_id": account_id,
