@@ -91,6 +91,29 @@ impl ServicoArmazenamento {
     }
 }
 
+fn serializar_manifesto_canonico(manifest: &Value) -> Result<Vec<u8>, String> {
+    let canonical = canonicalizar_json(manifest);
+    serde_json::to_vec(&canonical).map_err(|_| "entrada:manifest invalido".to_owned())
+}
+
+fn canonicalizar_json(value: &Value) -> Value {
+    match value {
+        Value::Object(object) => {
+            let mut keys = object.keys().collect::<Vec<_>>();
+            keys.sort_unstable();
+            let mut canonical = serde_json::Map::new();
+            for key in keys {
+                canonical.insert(key.clone(), canonicalizar_json(&object[key]));
+            }
+            Value::Object(canonical)
+        }
+        Value::Array(values) => {
+            Value::Array(values.iter().map(canonicalizar_json).collect())
+        }
+        value => value.clone(),
+    }
+}
+
 fn validar_pedido(pedido: &PedidoCommitOmega) -> Result<(), String> {
     if pedido.account_id.trim().is_empty() || pedido.account_id.len() > 256 {
         return Err("entrada:account_id invalido".to_owned());
@@ -109,7 +132,7 @@ fn validar_pedido(pedido: &PedidoCommitOmega) -> Result<(), String> {
     if !pedido.manifest.is_object() {
         return Err("entrada:manifest precisa ser um objeto JSON".to_owned());
     }
-    let serializado = serde_json::to_vec(&pedido.manifest).map_err(|_| "entrada:manifest invalido".to_owned())?;
+    let serializado = serializar_manifesto_canonico(&pedido.manifest)?;
     if serializado.len() > 4 * 1024 * 1024 {
         return Err("entrada:manifest excede 4 MiB".to_owned());
     }
@@ -151,6 +174,21 @@ mod testes {
             manifest,
             created_at_unix: 1_800_000_000,
         }
+    }
+
+    #[test]
+    fn serializa_manifesto_com_chaves_canonicas_recursivas() {
+        let manifesto = json!({
+            "z": 1,
+            "a": {
+                "y": 2,
+                "b": 3
+            }
+        });
+        assert_eq!(
+            serializar_manifesto_canonico(&manifesto).unwrap(),
+            br#"{"a":{"b":3,"y":2},"z":1}"#
+        );
     }
 
     #[test]
