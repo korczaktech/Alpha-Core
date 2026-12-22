@@ -182,33 +182,22 @@ impl ServicoArmazenamento {
         }
 
         self.garantir_sequencias_eventos().await?;
-        let mut commits_pendentes = self
-            .commits
-            .find(doc! {})
-            .await
-            .map_err(|_| "Falha ao reconciliar commits Omega".to_owned())?;
+        let mut commits_pendentes = self.commits.find(doc! {}).await.map_err(|_| "Falha ao reconciliar commits Omega".to_owned())?;
         while let Some(documento) = commits_pendentes
             .try_next()
             .await
             .map_err(|_| "Falha ao percorrer commits Omega durante reconciliacao".to_owned())?
         {
-            let account_id = documento
-                .get_str("account_id")
-                .map_err(|_| "Commit Omega sem account_id".to_owned())?;
+            let account_id = documento.get_str("account_id").map_err(|_| "Commit Omega sem account_id".to_owned())?;
             let idempotency_key = documento
                 .get_str("idempotency_key")
                 .map_err(|_| "Commit Omega sem idempotency_key".to_owned())?;
-            let manifest_hash = documento
-                .get_str("manifest_hash")
-                .map_err(|_| "Commit Omega sem manifest_hash".to_owned())?;
-            let manifest = documento
-                .get_document("manifest")
-                .map_err(|_| "Commit Omega sem manifesto".to_owned())?;
+            let manifest_hash = documento.get_str("manifest_hash").map_err(|_| "Commit Omega sem manifest_hash".to_owned())?;
+            let manifest = documento.get_document("manifest").map_err(|_| "Commit Omega sem manifesto".to_owned())?;
             let timestamp = documento
                 .get_i64("created_at_unix")
                 .map_err(|_| "Commit Omega sem created_at_unix".to_owned())?;
-            let valor = serde_json::to_value(manifest)
-                .map_err(|_| "Manifesto MongoDB invalido".to_owned())?;
+            let valor = serde_json::to_value(manifest).map_err(|_| "Manifesto MongoDB invalido".to_owned())?;
             self.registrar_evento_manifesto(
                 account_id,
                 idempotency_key,
@@ -273,9 +262,7 @@ impl ServicoArmazenamento {
             .await
             .map_err(|_| "Falha ao reservar sequencia global de referencias Omega".to_owned())?
             .ok_or_else(|| "Sequencia global Omega nao foi retornada".to_owned())?;
-        documento
-            .get_i64("value")
-            .map_err(|_| "Contador de sequencia Omega inconsistente".to_owned())
+        documento.get_i64("value").map_err(|_| "Contador de sequencia Omega inconsistente".to_owned())
     }
 
     async fn garantir_sequencias_eventos(&self) -> Result<(), String> {
@@ -289,10 +276,7 @@ impl ServicoArmazenamento {
             .and_then(|documento| documento.get_i64("sequence").ok())
             .unwrap_or(0);
         self.sequencias
-            .update_one(
-                doc! { "_id": "omega_global" },
-                doc! { "$max": { "value": ultimo_existente } },
-            )
+            .update_one(doc! { "_id": "omega_global" }, doc! { "$max": { "value": ultimo_existente } })
             .upsert(true)
             .await
             .map_err(|_| "Falha ao sincronizar contador de sequencias Omega".to_owned())?;
@@ -307,16 +291,10 @@ impl ServicoArmazenamento {
             .await
             .map_err(|_| "Falha ao percorrer eventos Omega sem sequencia".to_owned())?
         {
-            let id = evento
-                .get("_id")
-                .cloned()
-                .ok_or_else(|| "Evento Omega sem identificador".to_owned())?;
+            let id = evento.get("_id").cloned().ok_or_else(|| "Evento Omega sem identificador".to_owned())?;
             let sequence = self.proxima_sequencia().await?;
             self.eventos
-                .update_one(
-                    doc! { "_id": id, "sequence": { "$exists": false } },
-                    doc! { "$set": { "sequence": sequence } },
-                )
+                .update_one(doc! { "_id": id, "sequence": { "$exists": false } }, doc! { "$set": { "sequence": sequence } })
                 .await
                 .map_err(|_| "Falha ao versionar evento Omega legado".to_owned())?;
         }
@@ -361,7 +339,8 @@ impl ServicoArmazenamento {
         if esperado.is_some_and(|valor| quantidade < valor) || ultimo < ultima_esperada {
             return Err("Historico de referencias Omega incompleto: checkpoint diverge dos eventos persistidos; GC deve permanecer bloqueado".to_owned());
         }
-        self.referencias_meta.update_one(
+        self.referencias_meta
+            .update_one(
                 doc! { "_id": "eventos_v1" },
                 doc! { "$set": { "event_count": quantidade, "last_sequence": ultimo } },
             )
@@ -386,10 +365,7 @@ impl ServicoArmazenamento {
             }
             let sequence = self.proxima_sequencia().await?;
             self.eventos
-                .update_one(
-                    doc! { "_id": id },
-                    doc! { "$set": { "sequence": sequence } },
-                )
+                .update_one(doc! { "_id": id }, doc! { "$set": { "sequence": sequence } })
                 .await
                 .map_err(|_| "Falha ao completar sequencia de evento Omega".to_owned())?;
             return Ok(sequence);
@@ -408,9 +384,7 @@ impl ServicoArmazenamento {
                     .await
                     .map_err(|_| "Falha ao recuperar evento Omega concorrente".to_owned())?
                     .ok_or_else(|| "Evento Omega concorrente nao foi encontrado".to_owned())?;
-                existente
-                    .get_i64("sequence")
-                    .map_err(|_| "Evento Omega concorrente sem sequencia".to_owned())?
+                existente.get_i64("sequence").map_err(|_| "Evento Omega concorrente sem sequencia".to_owned())?
             }
             Err(_) => Err("Falha ao persistir evento duravel de referencia Omega".to_owned()),
         }
@@ -487,14 +461,7 @@ impl ServicoArmazenamento {
             }
             cas_ids.insert(cas.to_ascii_lowercase());
         }
-        let sequence = self
-            .registrar_evento_manifesto(
-                account_id,
-                idempotency_key,
-                manifest_hash,
-                manifest,
-                created_at_unix,
-            )
+        let sequence = self.registrar_evento_manifesto(account_id, idempotency_key, manifest_hash, manifest, created_at_unix)
             .await?;
         let timestamp = i64::try_from(created_at_unix).map_err(|_| "entrada:Data do commit excede o limite suportado".to_owned())?;
         let filtro = doc! {

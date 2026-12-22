@@ -2068,18 +2068,10 @@ mod testes {
         let remocao_json: Value = serde_json::from_slice(&remocao_body).unwrap();
         assert_eq!(remocao_json["removida"], true);
 
-        let verificacao_apos_remocao = aplicacao
-            .clone()
-            .oneshot(criar_requisicao_gc("omega-gc-http-nonce-000002"))
-            .await
-            .unwrap();
+        let verificacao_apos_remocao = aplicacao.clone().oneshot(criar_requisicao_gc("omega-gc-http-nonce-000002")).await.unwrap();
         assert_eq!(verificacao_apos_remocao.status(), StatusCode::OK);
-        let verificacao_apos_remocao_body =
-            to_bytes(verificacao_apos_remocao.into_body(), 64 * 1024)
-                .await
-                .unwrap();
-        let verificacao_apos_remocao_json: Value =
-            serde_json::from_slice(&verificacao_apos_remocao_body).unwrap();
+        let verificacao_apos_remocao_body = to_bytes(verificacao_apos_remocao.into_body(), 64 * 1024).await.unwrap();
+        let verificacao_apos_remocao_json: Value = serde_json::from_slice(&verificacao_apos_remocao_body).unwrap();
         assert_eq!(verificacao_apos_remocao_json["referenced_cas_ids"].as_array().unwrap().len(), 0);
 
         let repetida = aplicacao
