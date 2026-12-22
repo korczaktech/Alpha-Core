@@ -16,6 +16,7 @@ use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::trace::TraceLayer;
 use tracing_subscriber::EnvFilter;
 
+use crate::armazenamento::{PedidoCommitOmega, ResultadoCommitOmega, ServicoArmazenamento};
 use crate::configuracao::Configuracao;
 use crate::eventos::{EventoRecebido, LimiteConsulta, NovaInscricao, NovoEvento, ResultadoOperacao, ResultadoPublicacao, ServicoEventos};
 use crate::gateway::{EstadoAplicacao, ler_cabecalho, validar_requisicao, versao_permitida};
@@ -48,6 +49,7 @@ pub async fn executar() -> Result<(), String> {
     opcoes_mongodb.max_idle_time = Some(Duration::from_secs(60));
     let cliente = mongodb::Client::with_options(opcoes_mongodb).map_err(|erro| format!("Falha ao configurar cliente MongoDB: {erro}"))?;
     crate::configuracao_central::carregar_ou_migrar(&cliente, &mut configuracao).await?;
+    let armazenamento = ServicoArmazenamento::conectar(&cliente, &configuracao.mongodb_banco).await?;
     let eventos = ServicoEventos::conectar(&cliente, &configuracao.mongodb_banco).await?;
     let sincronizacao = ServicoSincronizacao::conectar(&cliente, &configuracao.mongodb_banco).await?;
     let identidades = ServicoIdentidades::conectar(&cliente, &configuracao).await?;
@@ -66,6 +68,7 @@ pub async fn executar() -> Result<(), String> {
         Some(sincronizacao),
         Some(telemetria),
         Some(std::sync::Arc::new(identidades)),
+        Some(armazenamento),
     );
 
     let ouvinte = tokio::net::TcpListener::bind(endereco)
@@ -82,7 +85,7 @@ pub async fn executar() -> Result<(), String> {
 
 #[cfg(test)]
 fn construir_aplicacao(configuracao: Configuracao) -> Router {
-    construir_aplicacao_com_servicos(configuracao, None, None, None, None)
+    construir_aplicacao_com_servicos(configuracao, None, None, None, None, None)
 }
 
 fn construir_aplicacao_com_servicos(
@@ -91,6 +94,7 @@ fn construir_aplicacao_com_servicos(
     sincronizacao: Option<std::sync::Arc<ServicoSincronizacao>>,
     telemetria: Option<std::sync::Arc<ServicoTelemetria>>,
     identidades: Option<std::sync::Arc<ServicoIdentidades>>,
+    armazenamento: Option<std::sync::Arc<ServicoArmazenamento>>,
 ) -> Router {
     let tamanho_maximo = configuracao.tamanho_maximo_corpo;
     let origens = configuracao.origens_permitidas.clone();
@@ -107,6 +111,9 @@ fn construir_aplicacao_com_servicos(
     if let Some(identidades) = identidades {
         estado = estado.com_identidades(identidades);
     }
+    if let Some(armazenamento) = armazenamento {
+        estado = estado.com_armazenamento(armazenamento);
+    }
 
     let estado_publico = estado.clone();
     let rotas_protegidas = Router::new()
@@ -118,6 +125,7 @@ fn construir_aplicacao_com_servicos(
         .route("/api/v1/eventos/{id}/falhar", post(registrar_falha_evento))
         .route("/api/v1/sincronizacao/inscricoes", post(inscrever_sincronizacao))
         .route("/api/v1/sincronizacao/deltas", post(publicar_delta))
+        .route("/api/v1/armazenamento/commits", post(registrar_commit_omega))
         .route("/api/v1/sincronizacao/consultar", post(consultar_deltas))
         .route("/api/v1/telemetria/heartbeat", post(registrar_heartbeat))
         .route("/api/v1/privado/telemetria/resumo", post(consultar_telemetria))
@@ -783,6 +791,39 @@ async fn inscrever_sincronizacao(
     Ok(Json(ResultadoOperacao { concluido: true }))
 }
 
+async fn registrar_commit_omega(
+    State(estado): State<EstadoAplicacao>,
+    Extension(identidade): Extension<IdentidadeAutenticada>,
+    Json(pedido): Json<PedidoCommitOmega>,
+) -> Result<Json<ResultadoCommitOmega>, (StatusCode, Json<RespostaErro>)> {
+    if identidade.aplicativo != "vault"
+        || !identidade
+            .permissoes
+            .iter()
+            .any(|permissao| permissao == "omega:commit:all" || permissao == "admin:*")
+    {
+        return Err(resposta_evento(
+            StatusCode::FORBIDDEN,
+            "permissao_insuficiente",
+            "A identidade nao possui permissao para confirmar commits do Omega",
+        ));
+    }
+    let servico = obter_armazenamento(&estado)?;
+    servico.confirmar(pedido).await.map(Json).map_err(|erro| {
+        if let Some(mensagem) = erro.strip_prefix("entrada:") {
+            resposta_evento(StatusCode::BAD_REQUEST, "commit_omega_invalido", mensagem)
+        } else if let Some(mensagem) = erro.strip_prefix("conflito:") {
+            resposta_evento(StatusCode::CONFLICT, "idempotency_conflict", mensagem)
+        } else {
+            resposta_evento(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "falha_commit_omega",
+                "Nao foi possivel persistir o commit do Omega",
+            )
+        }
+    })
+}
+
 async fn publicar_delta(
     State(estado): State<EstadoAplicacao>,
     Extension(identidade): Extension<IdentidadeAutenticada>,
@@ -1197,6 +1238,16 @@ fn obter_eventos(estado: &EstadoAplicacao) -> Result<&ServicoEventos, (StatusCod
             StatusCode::SERVICE_UNAVAILABLE,
             "eventos_indisponiveis",
             "O barramento de eventos nao esta disponivel",
+        )
+    })
+}
+
+fn obter_armazenamento(estado: &EstadoAplicacao) -> Result<&ServicoArmazenamento, (StatusCode, Json<RespostaErro>)> {
+    estado.armazenamento.as_deref().ok_or_else(|| {
+        resposta_evento(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "armazenamento_indisponivel",
+            "O servico de commits do Omega nao esta disponivel",
         )
     })
 }
