@@ -9,6 +9,7 @@ use http::HeaderValue;
 pub struct Configuracao {
     pub mongodb_uri: String,
     pub mongodb_banco: String,
+    pub url_api_publica: String,
     pub endereco: SocketAddr,
     pub nivel_log: String,
     pub confiar_ip_encaminhado: bool,
@@ -44,6 +45,7 @@ impl Configuracao {
         Ok(Self {
             mongodb_uri,
             mongodb_banco,
+            url_api_publica: "https://api.alphacore.korczaktech.com.br".to_owned(),
             endereco,
             nivel_log: "info".to_owned(),
             confiar_ip_encaminhado: false,
