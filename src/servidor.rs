@@ -1026,20 +1026,17 @@ async fn verificar_orfaos_omega(
         ));
     }
     let servico = obter_armazenamento(&estado)?;
-    let referenciados = servico
-        .verificar_referencias_lote(&pedido.account_id, &pedido.cas_ids)
-        .await
-        .map_err(|erro| {
-            if let Some(mensagem) = erro.strip_prefix("entrada:") {
-                resposta_evento(StatusCode::BAD_REQUEST, "pedido_gc_invalido", mensagem)
-            } else {
-                resposta_evento(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "verificacao_gc_indisponivel",
-                    "Nao foi possivel consultar as referencias logicas no MongoDB",
-                )
-            }
-        })?;
+    let referenciados = servico.verificar_referencias_lote(&pedido.account_id, &pedido.cas_ids).await.map_err(|erro| {
+        if let Some(mensagem) = erro.strip_prefix("entrada:") {
+            resposta_evento(StatusCode::BAD_REQUEST, "pedido_gc_invalido", mensagem)
+        } else {
+            resposta_evento(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "verificacao_gc_indisponivel",
+                "Nao foi possivel consultar as referencias logicas no MongoDB",
+            )
+        }
+    })?;
     Ok(Json(RespostaVerificacaoOrfaosOmega {
         account_id: pedido.account_id,
         referenced_cas_ids: referenciados,
@@ -1070,20 +1067,17 @@ async fn remover_referencia_omega(
         ));
     }
     let servico = obter_armazenamento(&estado)?;
-    servico
-        .remover_referencia(&pedido.account_id, &pedido.file_id)
-        .await
-        .map_err(|erro| {
-            if let Some(mensagem) = erro.strip_prefix("entrada:") {
-                resposta_evento(StatusCode::BAD_REQUEST, "pedido_referencia_invalido", mensagem)
-            } else {
-                resposta_evento(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "referencia_omega_indisponivel",
-                    "Nao foi possivel remover a referencia logica no MongoDB",
-                )
-            }
-        })?;
+    servico.remover_referencia(&pedido.account_id, &pedido.file_id).await.map_err(|erro| {
+        if let Some(mensagem) = erro.strip_prefix("entrada:") {
+            resposta_evento(StatusCode::BAD_REQUEST, "pedido_referencia_invalido", mensagem)
+        } else {
+            resposta_evento(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "referencia_omega_indisponivel",
+                "Nao foi possivel remover a referencia logica no MongoDB",
+            )
+        }
+    })?;
     Ok(Json(
         serde_json::json!({"removida":true,"account_id":pedido.account_id,"file_id":pedido.file_id}),
     ))
