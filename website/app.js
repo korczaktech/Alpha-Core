@@ -88,7 +88,9 @@ function connect(){
   try{
    const perfil=await obterPerfil();
    if(!perfil)throw Error("O registro do fundador não foi encontrado no MongoDB.");
+   candidate.api=perfil.url_api_publica||candidate.api;
    candidate.app=perfil.aplicativo;candidate.version=perfil.versao_aplicativo;candidate.keyId=perfil.identificador_chave;
+   base=candidate.api.replace(/\/$/,"");
    auth=candidate;
    let seed=seedInformada;
    if(!seed){
@@ -122,7 +124,9 @@ function connect(){
   button.disabled=true;message.textContent="Validando o par e cifrando a semente no navegador...";
   try{
    base=api;
-   const perfil=await carregarPerfilFundador().catch(error=>{if(error.message.includes("404"))return null;throw error;});
+   const perfil=await carregarPerfilFundador();
+   const apiFinal=perfil?.url_api_publica||api;
+   base=apiFinal;
    const app=perfil?.aplicativo||"alpha-admin";
    const version=perfil?.versao_aplicativo||authForm.elements.namedItem("version").value.trim()||"1.0.0";
    const keyId=recovery.keyId.trim();
@@ -131,7 +135,7 @@ function connect(){
    if(senha.length<16)throw Error("A senha do cofre precisa ter ao menos 16 caracteres.");
    const privada=await validarParEd25519(seed,recovery.publicKey.trim());
    const envelope=await cifrarSementePrivada(seed,senha);
-   const candidate={api,app,version,keyId};
+   const candidate={api:apiFinal,app,version,keyId};
    auth=candidate;
    const pedido={identificador_chave:keyId,chave_publica:recovery.publicKey.trim(),envelope_semente_privada:envelope};
    if(recovery.subject.trim())pedido.sujeito_fundador=recovery.subject.trim();
