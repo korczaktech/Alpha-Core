@@ -117,42 +117,11 @@ impl ServicoArmazenamento {
                 snapshots.push(documento);
             }
 
-            let mut commits = self
-                .commits
-                .find(doc! {})
-                .await
-                .map_err(|_| "Falha ao ler commits para migracao Omega".to_owned())?;
-            while let Some(documento) = commits
-                .try_next()
-                .await
-                .map_err(|_| "Falha ao percorrer commits para migracao Omega".to_owned())?
-            {
-                let account_id = documento.get_str("account_id").map_err(|_| "Commit Omega sem account_id".to_owned())?;
-                let idempotency_key = documento
-                    .get_str("idempotency_key")
-                    .map_err(|_| "Commit Omega sem idempotency_key".to_owned())?;
-                let manifest_hash = documento.get_str("manifest_hash").map_err(|_| "Commit Omega sem manifest_hash".to_owned())?;
-                let manifest = documento.get_document("manifest").map_err(|_| "Commit Omega sem manifesto".to_owned())?;
-                let timestamp = documento
-                    .get_i64("created_at_unix")
-                    .map_err(|_| "Commit Omega sem created_at_unix".to_owned())?;
-                let valor = serde_json::to_value(manifest).map_err(|_| "Manifesto MongoDB invalido".to_owned())?;
-                self.registrar_evento_manifesto(
-                    account_id,
-                    idempotency_key,
-                    manifest_hash,
-                    &valor,
-                    u64::try_from(timestamp).map_err(|_| "Data de commit negativa".to_owned())?,
-                )
-                .await?;
-            }
-
+            let mut eventos_migracao = Vec::new();
             for documento in snapshots {
                 let account_id = documento.get_str("account_id").map_err(|_| "Referencia legada sem account_id".to_owned())?;
                 let file_id = documento.get_str("file_id").map_err(|_| "Referencia legada sem file_id".to_owned())?;
-                let idempotency_key = documento
-                    .get_str("idempotency_key")
-                    .map_err(|_| "Referencia legada sem idempotency_key".to_owned())?;
+                let idempotency_key = documento.get_str("idempotency_key").map_err(|_| "Referencia legada sem idempotency_key".to_owned())?;
                 let timestamp = documento.get_i64("updated_at_unix").map_err(|_| "Referencia legada sem versao".to_owned())?;
                 let cas_ids = documento.get_array("cas_ids").map_err(|_| "Referencia legada sem CAS".to_owned())?;
                 let cas_ids = cas_ids
@@ -162,8 +131,8 @@ impl ServicoArmazenamento {
                 let deleted = documento.get_bool("deleted").unwrap_or(false);
                 let manifest_hash = documento.get_str("manifest_hash").unwrap_or("");
                 let event_id = format!("legacy:{}:{}:{}:{}", account_id, file_id, timestamp, idempotency_key);
-                self.registrar_evento_documento(doc! {
-                    "_id": event_id,
+                let evento = doc! {
+                    "_id": event_id.clone(),
                     "account_id": account_id,
                     "file_id": file_id,
                     "idempotency_key": idempotency_key,
@@ -171,8 +140,65 @@ impl ServicoArmazenamento {
                     "cas_ids": cas_ids,
                     "updated_at_unix": timestamp,
                     "deleted": deleted
-                })
-                .await?;
+                };
+                eventos_migracao.push((timestamp, 0_u8, event_id, evento));
+            }
+
+            let mut commits = self
+                .commits
+                .find(doc! {})
+                .sort(doc! { "created_at_unix": 1, "_id": 1 })
+                .await
+                .map_err(|_| "Falha ao ler commits para migracao Omega".to_owned())?;
+            while let Some(documento) = commits
+                .try_next()
+                .await
+                .map_err(|_| "Falha ao percorrer commits para migracao Omega".to_owned())?
+            {
+                let account_id = documento.get_str("account_id").map_err(|_| "Commit Omega sem account_id".to_owned())?;
+                let idempotency_key = documento.get_str("idempotency_key").map_err(|_| "Commit Omega sem idempotency_key".to_owned())?;
+                let manifest_hash = documento.get_str("manifest_hash").map_err(|_| "Commit Omega sem manifest_hash".to_owned())?;
+                let manifest = documento.get_document("manifest").map_err(|_| "Commit Omega sem manifesto".to_owned())?;
+                let timestamp = documento.get_i64("created_at_unix").map_err(|_| "Commit Omega sem created_at_unix".to_owned())?;
+                let valor = serde_json::to_value(manifest).map_err(|_| "Manifesto MongoDB invalido".to_owned())?;
+                let file_id = valor.get("file_id")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| "Commit Omega sem file_id no manifesto".to_owned())?;
+                let chunks = valor.get("chunks")
+                    .and_then(Value::as_array)
+                    .ok_or_else(|| "Commit Omega sem chunks no manifesto".to_owned())?;
+                let mut cas_ids = std::collections::BTreeSet::new();
+                for chunk in chunks {
+                    let cas = chunk.get("cas_id")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| "Commit Omega sem CAS no manifesto".to_owned())?;
+                    if cas.len() != 64 || !cas.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                        return Err("Commit Omega possui CAS invalido no manifesto".to_owned());
+                    }
+                    cas_ids.insert(cas.to_ascii_lowercase());
+                }
+                let event_id = format!("commit:{}:{}", account_id, idempotency_key);
+                let ordem = documento.get("_id").map(ToString::to_string).unwrap_or_else(|| event_id.clone());
+                let evento = doc! {
+                    "_id": event_id,
+                    "account_id": account_id,
+                    "file_id": file_id,
+                    "idempotency_key": idempotency_key,
+                    "manifest_hash": manifest_hash,
+                    "cas_ids": cas_ids.into_iter().collect::<Vec<_>>(),
+                    "updated_at_unix": timestamp,
+                    "deleted": false
+                };
+                eventos_migracao.push((timestamp, 1_u8, ordem, evento));
+            }
+
+            eventos_migracao.sort_by(|a, b| {
+                a.0.cmp(&b.0)
+                    .then(a.1.cmp(&b.1))
+                    .then(a.2.cmp(&b.2))
+            });
+            for (_, _, _, evento) in eventos_migracao {
+                self.registrar_evento_documento(evento).await?;
             }
 
             self.referencias_meta
@@ -1165,6 +1191,47 @@ mod testes_integracao {
             .await
             .unwrap();
         assert!(ServicoArmazenamento::conectar(&cliente, &banco_nome).await.is_err());
+
+        let banco_migracao = format!("alpha_core_omega_migracao_{}", uuid::Uuid::new_v4());
+        let banco_legado = cliente.database(&banco_migracao);
+        banco_legado.collection::<mongodb::bson::Document>("omega_referencias")
+            .insert_one(mongodb::bson::doc! {
+                "account_id": "conta-migracao",
+                "file_id": "arquivo-migracao",
+                "idempotency_key": "snapshot-antigo-0001",
+                "manifest_hash": "hash-antigo",
+                "cas_ids": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
+                "updated_at_unix": 100_i64,
+                "deleted": false
+            })
+            .await.unwrap();
+        banco_legado.collection::<mongodb::bson::Document>("commits_omega")
+            .insert_one(mongodb::bson::doc! {
+                "account_id": "conta-migracao",
+                "idempotency_key": "commit-migracao-novo-0001",
+                "manifest_hash": "hash-novo",
+                "manifest": {
+                    "file_id": "arquivo-migracao",
+                    "chunks": [{
+                        "cas_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+                    }]
+                },
+                "created_at_unix": 200_i64
+            })
+            .await.unwrap();
+        let servico_migrado = ServicoArmazenamento::conectar(&cliente, &banco_migracao).await.unwrap();
+        let referencias_migradas = servico_migrado.verificar_referencias_lote(
+            "conta-migracao",
+            &[
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned(),
+                "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".to_owned(),
+            ],
+        ).await.unwrap();
+        assert_eq!(
+            referencias_migradas,
+            vec!["bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".to_owned()]
+        );
+        cliente.database(&banco_migracao).drop().await.unwrap();
 
         cliente.database(&banco_nome).drop().await.unwrap();
     }
