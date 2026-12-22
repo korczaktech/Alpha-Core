@@ -1309,6 +1309,7 @@ mod testes {
         let configuracao = Configuracao {
             mongodb_uri: "mongodb://localhost:27017".to_owned(),
             mongodb_banco: "alpha_core_teste".to_owned(),
+            url_api_publica: "https://api.alphacore.korczaktech.com.br".to_owned(),
             endereco: "127.0.0.1:8080".parse().unwrap(),
             nivel_log: "info".to_owned(),
             confiar_ip_encaminhado: false,
@@ -1451,6 +1452,7 @@ mod testes {
             sujeito: "fundador-teste".to_owned(),
             aplicativo: "alpha-admin".to_owned(),
             versao: "1.0.0".to_owned(),
+            identificador_chave: "chave-teste".to_owned(),
             permissoes: vec!["telemetria:ler".to_owned()],
             plano: Some("fundador".to_owned()),
         };
