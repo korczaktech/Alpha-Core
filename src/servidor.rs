@@ -1774,6 +1774,7 @@ mod testes {
     #[ignore = "Executado pela CI com MongoDB descartavel"]
     async fn callback_omega_real_valida_assinatura_autorizacao_e_persiste_idempotencia() {
         use crate::armazenamento::ServicoArmazenamento;
+        use axum::body::to_bytes;
         use mongodb::Client;
         use serde_json::{Value, json};
         use std::time::{SystemTime, UNIX_EPOCH};
