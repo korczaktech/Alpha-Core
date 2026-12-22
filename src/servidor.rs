@@ -1769,4 +1769,139 @@ mod testes {
     fn origem_https_e_cabecalho_valido() {
         assert!("https://korczaktech.com.br".parse::<HeaderValue>().is_ok());
     }
+
+    #[tokio::test]
+    #[ignore = "Executado pela CI com MongoDB descartavel"]
+    async fn callback_omega_real_valida_assinatura_autorizacao_e_persiste_idempotencia() {
+        use crate::armazenamento::ServicoArmazenamento;
+        use mongodb::Client;
+        use serde_json::{Value, json};
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let uri = std::env::var("MONGODB_URI_TESTE").unwrap();
+        let cliente = Client::with_uri_str(&uri).await.unwrap();
+        let banco_nome = format!("alpha_core_omega_http_{}", uuid::Uuid::new_v4());
+        let armazenamento = ServicoArmazenamento::conectar(&cliente, &banco_nome).await.unwrap();
+
+        let (mut configuracao, chave) = configuracao_teste();
+        let segredo = configuracao.segredo_token.clone();
+        configuracao.versoes_aplicativos.insert("vault".to_owned(), vec!["1.0.0".to_owned()]);
+        configuracao.chaves_aplicativos.insert(
+            "vault".to_owned(),
+            HashMap::from([("omega-http-test-key".to_owned(), chave.verifying_key())]),
+        );
+        let aplicacao = construir_aplicacao_com_servicos(
+            configuracao,
+            None,
+            None,
+            None,
+            None,
+            Some(armazenamento),
+        );
+
+        let agora = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+        let token_dados = DadosToken {
+            sujeito: "omega-service".to_owned(),
+            aplicativo: "vault".to_owned(),
+            identificador_chave: "omega-http-test-key".to_owned(),
+            permissoes: vec!["gateway:acessar".to_owned(), "omega:commit:all".to_owned()],
+            expira_em: agora + 300,
+            emissor: "korczaktech".to_owned(),
+            audiencia: "alpha-core".to_owned(),
+            plano: None,
+            identificador_token: None,
+        };
+        let token = encode(
+            &Header::new(Algorithm::HS256),
+            &token_dados,
+            &EncodingKey::from_secret(&segredo),
+        )
+        .unwrap();
+
+        let chave_idempotencia = "omega-http-idempotencia-0001";
+        let criar_requisicao = |nonce: &str, manifest: Value| {
+            let manifest_hash = blake3::hash(&serde_json::to_vec(&manifest).unwrap()).to_hex().to_string();
+            let corpo = serde_json::to_vec(&json!({
+                "account_id": "conta-http-integracao",
+                "idempotency_key": chave_idempotencia,
+                "manifest": manifest,
+                "manifest_hash": manifest_hash,
+                "created_at_unix": agora
+            }))
+            .unwrap();
+            let data = agora.to_string();
+            let conteudo = montar_conteudo_assinado(
+                PartesAssinatura {
+                    metodo: "POST",
+                    caminho: "/api/v1/armazenamento/commits",
+                    aplicativo: "vault",
+                    versao: "1.0.0",
+                    identificador_chave: "omega-http-test-key",
+                    data: &data,
+                    nonce,
+                    token: &token,
+                },
+                &corpo,
+            );
+            let assinatura = STANDARD.encode(chave.sign(&conteudo).to_bytes());
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/armazenamento/commits")
+                .header("authorization", format!("Bearer {token}"))
+                .header("x-aplicativo", "vault")
+                .header("x-versao-aplicativo", "1.0.0")
+                .header("x-chave-id", "omega-http-test-key")
+                .header("x-data-assinatura", data)
+                .header("x-nonce", nonce)
+                .header("x-versao-assinatura", "1")
+                .header("x-assinatura", assinatura)
+                .header("content-type", "application/json")
+                .body(Body::from(corpo))
+                .unwrap()
+        };
+
+        let manifesto = json!({
+            "file_id": "arquivo-http-integracao",
+            "file_name": "integracao.bin",
+            "content_type": "application/octet-stream",
+            "size": 0,
+            "chunks": []
+        });
+        let primeira = aplicacao
+            .clone()
+            .oneshot(criar_requisicao("omega-http-nonce-00000001", manifesto.clone()))
+            .await
+            .unwrap();
+        assert_eq!(primeira.status(), StatusCode::OK);
+        let primeira_body = to_bytes(primeira.into_body(), 64 * 1024).await.unwrap();
+        let primeira_json: Value = serde_json::from_slice(&primeira_body).unwrap();
+        assert_eq!(primeira_json["confirmado"], true);
+        assert_eq!(primeira_json["repetido"], false);
+
+        let repetida = aplicacao
+            .clone()
+            .oneshot(criar_requisicao("omega-http-nonce-00000002", manifesto.clone()))
+            .await
+            .unwrap();
+        assert_eq!(repetida.status(), StatusCode::OK);
+        let repetida_body = to_bytes(repetida.into_body(), 64 * 1024).await.unwrap();
+        let repetida_json: Value = serde_json::from_slice(&repetida_body).unwrap();
+        assert_eq!(repetida_json["repetido"], true);
+
+        let manifesto_conflitante = json!({
+            "file_id": "arquivo-diferente",
+            "file_name": "integracao.bin",
+            "content_type": "application/octet-stream",
+            "size": 0,
+            "chunks": []
+        });
+        let conflito = aplicacao
+            .oneshot(criar_requisicao("omega-http-nonce-00000003", manifesto_conflitante))
+            .await
+            .unwrap();
+        assert_eq!(conflito.status(), StatusCode::CONFLICT);
+
+        cliente.database(&banco_nome).drop().await.unwrap();
+    }
+
 }
