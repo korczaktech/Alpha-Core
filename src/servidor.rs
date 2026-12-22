@@ -125,6 +125,7 @@ fn construir_aplicacao_com_servicos(
         .route("/api/v1/privado/telemetria/auditoria", post(consultar_auditoria))
         .route("/api/v1/privado/governanca/configuracao", post(consultar_governanca))
         .route("/api/v1/privado/identidades/chaves/registrar", post(registrar_chave_identidade))
+        .route("/api/v1/privado/identidades/semente", post(registrar_semente_fundador))
         .route("/api/v1/privado/identidades/chaves/revogar", post(revogar_chave_identidade))
         .route("/api/v1/privado/identidades/chaves/consultar", post(consultar_chaves_identidade))
         .route("/api/v1/privado/identidades/tokens/revogar", post(revogar_token_identidade))
@@ -856,6 +857,43 @@ async fn registrar_chave_identidade(
     servico.registrar_chave(&estado.configuracao, pedido).await.map_err(erro_identidade)?;
     if let Err(erro) = servico.registrar_auditoria("chave_registrada", &identidade.sujeito, &alvo).await {
         tracing::error!(erro = %erro, "Falha ao auditar registro de chave");
+    }
+    Ok(Json(ResultadoOperacao { concluido: true }))
+}
+
+async fn registrar_semente_fundador(
+    State(estado): State<EstadoAplicacao>,
+    Extension(identidade): Extension<IdentidadeAutenticada>,
+    Json(envelope): Json<EnvelopeSementePrivada>,
+) -> Result<Json<ResultadoOperacao>, (StatusCode, Json<RespostaErro>)> {
+    validar_acesso_fundador_com_permissao(&estado, &identidade, "identidade:gerenciar")?;
+    confirmar_fundador_no_mongodb(&estado, &identidade).await?;
+    let servico = obter_identidades(&estado)?;
+    let concluido = servico
+        .registrar_semente_fundador(
+            &identidade.aplicativo,
+            &identidade.identificador_chave,
+            &identidade.sujeito,
+            &envelope,
+        )
+        .await
+        .map_err(erro_identidade)?;
+    if !concluido {
+        return Err(resposta_evento(
+            StatusCode::NOT_FOUND,
+            "chave_nao_encontrada",
+            "A chave ativa do fundador nao foi encontrada para salvar a semente",
+        ));
+    }
+    if let Err(erro) = servico
+        .registrar_auditoria(
+            "semente_privada_cadastrada",
+            &identidade.sujeito,
+            &format!("{}:{}", identidade.aplicativo, identidade.identificador_chave),
+        )
+        .await
+    {
+        tracing::error!(erro = %erro, "Falha ao auditar cadastro da semente privada");
     }
     Ok(Json(ResultadoOperacao { concluido: true }))
 }
