@@ -645,6 +645,7 @@ impl ServicoArmazenamento {
 
     pub async fn remover_referencia(&self, account_id: &str, file_id: &str) -> Result<(), String> {
         let _operacao = self.operacoes.lock().await;
+        self.validar_checkpoint_eventos().await?;
         if account_id.trim().is_empty() || account_id.len() > 256 || file_id.trim().is_empty() || file_id.len() > 128 {
             return Err("entrada:account_id ou file_id invalido".to_owned());
         }
@@ -769,6 +770,7 @@ impl ServicoArmazenamento {
 
     pub async fn confirmar(&self, pedido: PedidoCommitOmega) -> Result<ResultadoCommitOmega, String> {
         let _operacao = self.operacoes.lock().await;
+        self.validar_checkpoint_eventos().await?;
         validar_pedido(&pedido)?;
         let filtro = doc! {
             "account_id": &pedido.account_id,
