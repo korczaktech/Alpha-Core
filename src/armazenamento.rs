@@ -764,6 +764,12 @@ mod testes_integracao {
             .delete_one(mongodb::bson::doc! { "_id": "reconstrucao_v1" })
             .await
             .unwrap();
+        cliente
+            .database(&banco_nome)
+            .collection::<mongodb::bson::Document>("omega_referencias")
+            .delete_many(mongodb::bson::doc! {})
+            .await
+            .unwrap();
         let servico_reaberto = ServicoArmazenamento::conectar(&cliente, &banco_nome).await.unwrap();
         let apos_recuperacao = servico_reaberto
             .verificar_referencias_lote(
