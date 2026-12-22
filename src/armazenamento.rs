@@ -11,6 +11,7 @@ use serde_json::Value;
 #[derive(Clone)]
 pub struct ServicoArmazenamento {
     commits: Collection<Document>,
+    referencias: Collection<Document>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -32,7 +33,9 @@ pub struct ResultadoCommitOmega {
 
 impl ServicoArmazenamento {
     pub async fn conectar(cliente: &Client, banco_nome: &str) -> Result<Arc<Self>, String> {
-        let commits = cliente.database(banco_nome).collection::<Document>("commits_omega");
+        let banco = cliente.database(banco_nome);
+        let commits = banco.collection::<Document>("commits_omega");
+        let referencias = banco.collection::<Document>("omega_referencias");
         let indice = IndexModel::builder()
             .keys(doc! { "account_id": 1, "idempotency_key": 1 })
             .options(IndexOptions::builder().unique(true).name("omega_commit_idempotencia".to_owned()).build())
@@ -41,7 +44,134 @@ impl ServicoArmazenamento {
             .create_index(indice)
             .await
             .map_err(|erro| format!("Falha ao preparar idempotencia dos commits Omega: {erro}"))?;
-        Ok(Arc::new(Self { commits }))
+        let indice_referencias = IndexModel::builder()
+            .keys(doc! { "account_id": 1, "file_id": 1 })
+            .options(IndexOptions::builder().unique(true).name("omega_referencia_arquivo".to_owned()).build())
+            .build();
+        referencias
+            .create_index(indice_referencias)
+            .await
+            .map_err(|erro| format!("Falha ao preparar referencias logicas Omega: {erro}"))?;
+        let servico = Arc::new(Self { commits, referencias });
+        servico.reconstruir_referencias().await?;
+        Ok(servico)
+    }
+
+    async fn reconstruir_referencias(&self) -> Result<(), String> {
+        use futures_util::TryStreamExt;
+
+        let mut cursor = self
+            .commits
+            .find(doc! {})
+            .sort(doc! { "created_at_unix": -1, "idempotency_key": -1 })
+            .await
+            .map_err(|_| "Falha ao ler commits para reconstruir referencias Omega".to_owned())?;
+        while let Some(documento) = cursor
+            .try_next()
+            .await
+            .map_err(|_| "Falha ao percorrer commits para reconstruir referencias Omega".to_owned())?
+        {
+            let account_id = documento.get_str("account_id")
+                .map_err(|_| "Commit Omega sem account_id".to_owned())?;
+            let idempotency_key = documento.get_str("idempotency_key")
+                .map_err(|_| "Commit Omega sem idempotency_key".to_owned())?;
+            let manifest_hash = documento.get_str("manifest_hash")
+                .map_err(|_| "Commit Omega sem manifest_hash".to_owned())?;
+            let manifest = documento.get_document("manifest")
+                .map_err(|_| "Commit Omega sem manifesto".to_owned())?;
+            let created_at_unix = documento.get_i64("created_at_unix")
+                .map_err(|_| "Commit Omega sem created_at_unix".to_owned())?;
+            self.atualizar_referencia(
+                account_id,
+                idempotency_key,
+                manifest_hash,
+                &serde_json::to_value(manifest).map_err(|_| "Manifesto MongoDB invalido".to_owned())?,
+                u64::try_from(created_at_unix).map_err(|_| "Data de commit negativa".to_owned())?,
+            ).await?;
+        }
+        Ok(())
+    }
+
+    async fn atualizar_referencia(
+        &self,
+        account_id: &str,
+        idempotency_key: &str,
+        manifest_hash: &str,
+        manifest: &Value,
+        created_at_unix: u64,
+    ) -> Result<(), String> {
+        let file_id = manifest.get("file_id")
+            .and_then(Value::as_str)
+            .filter(|value| !value.trim().is_empty() && value.len() <= 128)
+            .ok_or_else(|| "entrada:file_id invalido para referencia logica".to_owned())?;
+        let chunks = manifest.get("chunks")
+            .and_then(Value::as_array)
+            .ok_or_else(|| "entrada:chunks invalido para referencia logica".to_owned())?;
+        let mut cas_ids = std::collections::BTreeSet::new();
+        for chunk in chunks {
+            let cas = chunk.get("cas_id").and_then(Value::as_str)
+                .ok_or_else(|| "entrada:cas_id ausente no manifesto".to_owned())?;
+            if cas.len() != 64 || !cas.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                return Err("entrada:cas_id invalido no manifesto".to_owned());
+            }
+            cas_ids.insert(cas.to_ascii_lowercase());
+        }
+        let timestamp = i64::try_from(created_at_unix)
+            .map_err(|_| "entrada:Data do commit excede o limite suportado".to_owned())?;
+        let filtro = doc! {
+            "account_id": account_id,
+            "file_id": file_id,
+            "$or": [
+                { "updated_at_unix": { "$lt": timestamp } },
+                {
+                    "updated_at_unix": timestamp,
+                    "idempotency_key": { "$lte": idempotency_key }
+                }
+            ]
+        };
+        let atualizacao = doc! {
+            "$set": {
+                "account_id": account_id,
+                "file_id": file_id,
+                "idempotency_key": idempotency_key,
+                "manifest_hash": manifest_hash,
+                "cas_ids": cas_ids.into_iter().collect::<Vec<_>>(),
+                "updated_at_unix": timestamp,
+                "deleted": false
+            }
+        };
+        match self.referencias.update_one(filtro, atualizacao).upsert(true).await {
+            Ok(_) => Ok(()),
+            Err(error) if error.to_string().contains("E11000") => Ok(()),
+            Err(_) => Err("Falha ao atualizar referencias logicas Omega".to_owned()),
+        }
+    }
+
+    pub async fn remover_referencia(&self, account_id: &str, file_id: &str) -> Result<(), String> {
+        if account_id.trim().is_empty() || account_id.len() > 256
+            || file_id.trim().is_empty() || file_id.len() > 128
+        {
+            return Err("entrada:account_id ou file_id invalido".to_owned());
+        }
+        let timestamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| "Falha ao obter horario para tombstone".to_owned())?
+            .as_secs();
+        let tombstone_key = format!("delete-{}", uuid::Uuid::new_v4());
+        self.referencias.update_one(
+            doc! { "account_id": account_id, "file_id": file_id },
+            doc! { "$set": {
+                "account_id": account_id,
+                "file_id": file_id,
+                "idempotency_key": tombstone_key,
+                "manifest_hash": "",
+                "cas_ids": [],
+                "updated_at_unix": i64::try_from(timestamp).map_err(|_| "Horario invalido".to_owned())?,
+                "deleted": true
+            }},
+        ).upsert(true).await
+            .map_err(|_| "Falha ao remover referencia logica Omega".to_owned())?;
+        Ok(())
     }
 
     pub async fn verificar_referencias_lote(&self, account_id: &str, cas_ids: &[String]) -> Result<Vec<String>, String> {
@@ -60,10 +190,11 @@ impl ServicoArmazenamento {
         let valores = cas_ids.iter().map(|cas| cas.to_ascii_lowercase()).collect::<Vec<_>>();
         let filtro = doc! {
             "account_id": account_id,
-            "manifest.chunks.cas_id": { "$in": &valores }
+            "deleted": { "$ne": true },
+            "cas_ids": { "$in": &valores }
         };
         let mut cursor = self
-            .commits
+            .referencias
             .find(filtro)
             .projection(doc! { "_id": 0, "manifest.chunks.cas_id": 1 })
             .await
