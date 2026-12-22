@@ -1092,6 +1092,58 @@ mod testes_integracao {
 
     #[tokio::test]
     #[ignore = "Executado pela CI com MongoDB descartavel"]
+    async fn checkpoint_degradado_sem_hash_ou_contagem_bloqueia_gc() {
+        use mongodb::bson::doc;
+
+        let uri = std::env::var("MONGODB_URI_TESTE").unwrap();
+        let cliente = Client::with_uri_str(&uri).await.unwrap();
+        let banco_nome = format!("alpha_core_omega_checkpoint_degradado_{}", uuid::Uuid::new_v4());
+        let servico = ServicoArmazenamento::conectar(&cliente, &banco_nome).await.unwrap();
+        let cas = "c".repeat(64);
+        let manifest = json!({
+            "file_id": "arquivo-checkpoint-degradado",
+            "chunks": [{ "cas_id": cas }]
+        });
+        let manifest_hash = blake3::hash(&serializar_manifesto_canonico(&manifest).unwrap()).to_hex().to_string();
+        servico.confirmar(PedidoCommitOmega {
+            account_id: "conta-checkpoint-degradado".to_owned(),
+            idempotency_key: "commit-checkpoint-000001".to_owned(),
+            manifest_hash,
+            manifest,
+            created_at_unix: 1_900_000_000,
+        }).await.unwrap();
+
+        let original = servico.referencias_meta
+            .find_one(doc! { "_id": "eventos_v1" })
+            .await.unwrap().unwrap();
+
+        for campo in ["rolling_hash", "event_count", "last_sequence"] {
+            servico.referencias_meta
+                .update_one(
+                    doc! { "_id": "eventos_v1" },
+                    doc! { "$unset": { campo: "" } },
+                )
+                .await.unwrap();
+
+            assert!(servico.validar_checkpoint_eventos().await.is_err(), "{campo} ausente deve falhar fechado");
+            assert!(
+                servico.verificar_referencias_lote(
+                    "conta-checkpoint-degradado",
+                    &[cas.clone()],
+                ).await.is_err(),
+                "GC deve ser bloqueado quando {campo} estiver ausente"
+            );
+
+            servico.referencias_meta
+                .replace_one(doc! { "_id": "eventos_v1" }, original.clone())
+                .await.unwrap();
+        }
+
+        cliente.database(&banco_nome).drop().await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "Executado pela CI com MongoDB descartavel"]
     async fn reconciliacao_reinsere_commit_antigo_antes_de_tombstone_recente() {
         use super::PedidoCommitOmega;
         use mongodb::bson::doc;
