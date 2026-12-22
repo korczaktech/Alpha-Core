@@ -23,6 +23,8 @@ struct DocumentoConfiguracaoCentral {
     segredo_jwt_cifrado_base64: Option<String>,
     #[serde(default)]
     segredo_jwt_base64: Option<String>,
+    #[serde(default)]
+    url_api_publica: Option<String>,
     emissor_token: String,
     audiencia_token: String,
     confiar_ip_encaminhado: bool,
@@ -78,6 +80,7 @@ pub async fn carregar_ou_migrar(cliente: &Client, configuracao: &mut Configuraca
                 id: "principal".to_owned(),
                 segredo_jwt_cifrado_base64: Some(cifrar_segredo(&segredo, &configuracao.mongodb_uri)?),
                 segredo_jwt_base64: None,
+                url_api_publica: Some(configuracao.url_api_publica.clone()),
                 emissor_token: configuracao.emissor_token.clone(),
                 audiencia_token: configuracao.audiencia_token.clone(),
                 confiar_ip_encaminhado: configuracao.confiar_ip_encaminhado,
@@ -115,6 +118,24 @@ pub async fn carregar_ou_migrar(cliente: &Client, configuracao: &mut Configuraca
     if documento.id != "principal" {
         return Err("Identificador da configuracao central invalido".to_owned());
     }
+
+    let url_api_publica = documento
+        .url_api_publica
+        .clone()
+        .unwrap_or_else(|| configuracao.url_api_publica.clone());
+    if !url_api_publica.starts_with("https://") {
+        return Err("URL publica da API precisa usar HTTPS".to_owned());
+    }
+    if documento.url_api_publica.is_none() {
+        colecao
+            .update_one(
+                doc! { "_id": "principal", "url_api_publica": { "$exists": false } },
+                doc! { "$set": { "url_api_publica": &url_api_publica } },
+            )
+            .await
+            .map_err(|erro| format!("Falha ao migrar URL publica da API para MongoDB: {erro}"))?;
+    }
+    configuracao.url_api_publica = url_api_publica;
 
     let segredo = if let Some(cifrado) = documento.segredo_jwt_cifrado_base64.as_deref() {
         decifrar_segredo(cifrado, &configuracao.mongodb_uri)?
