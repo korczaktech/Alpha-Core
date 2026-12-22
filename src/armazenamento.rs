@@ -1288,10 +1288,7 @@ mod testes_integracao {
             atualizacao.insert("$unset", campos_removidos);
             servico.referencias_meta.update_one(doc! { "_id": "eventos_v1" }, atualizacao).await.unwrap();
 
-            assert!(
-                servico.validar_checkpoint_eventos().await.is_err(),
-                "{campo} ausente deve falhar fechado"
-            );
+            assert!(servico.validar_checkpoint_eventos().await.is_err(), "{campo} ausente deve falhar fechado");
             assert!(
                 servico
                     .verificar_referencias_lote("conta-checkpoint-degradado", std::slice::from_ref(&cas))
