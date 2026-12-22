@@ -140,6 +140,7 @@ pub struct EnvelopeSementePrivada {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct PerfilFundador {
+    pub url_api_publica: String,
     pub aplicativo: String,
     pub versao_aplicativo: String,
     pub identificador_chave: String,
@@ -558,7 +559,7 @@ impl ServicoIdentidades {
         Ok(chaves)
     }
 
-    pub async fn consultar_perfil_fundador(&self, aplicativo: &str, versao: &str) -> Result<Option<PerfilFundador>, String> {
+    pub async fn consultar_perfil_fundador(&self, url_api: &str, aplicativo: &str, versao: &str) -> Result<Option<PerfilFundador>, String> {
         let chave = self
             .chaves
             .find_one(doc! { "aplicativo": aplicativo, "estado": "ativa", "sujeito": { "$type": "string" } })
@@ -587,6 +588,7 @@ impl ServicoIdentidades {
             _ => None,
         };
         Ok(Some(PerfilFundador {
+            url_api_publica: url_api.to_owned(),
             aplicativo: chave.aplicativo,
             versao_aplicativo: versao.to_owned(),
             identificador_chave: chave.identificador,
