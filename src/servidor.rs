@@ -1063,7 +1063,7 @@ async fn remover_referencia_omega(
         ));
     }
     let servico = obter_armazenamento(&estado)?;
-    let servico.remover_referencia(&pedido.account_id, &pedido.file_id).await.map_err(|_| {
+    servico.remover_referencia(&pedido.account_id, &pedido.file_id).await.map_err(|_| {
         resposta_evento(
             StatusCode::SERVICE_UNAVAILABLE,
             "referencia_omega_indisponivel",
