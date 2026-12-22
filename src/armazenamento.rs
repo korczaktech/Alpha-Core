@@ -240,22 +240,14 @@ impl ServicoArmazenamento {
             .await
             .map_err(|_| "Falha ao consultar checkpoint antes da reconciliacao Omega".to_owned())?
             .ok_or_else(|| "Checkpoint do historico Omega ausente antes da reconciliacao".to_owned())?;
-        let (quantidade_anterior, ultima_anterior, hash_anterior) =
-            self.calcular_checkpoint_eventos().await?;
+        let (quantidade_anterior, ultima_anterior, hash_anterior) = self.calcular_checkpoint_eventos().await?;
         let quantidade_esperada = checkpoint_anterior.get_i64("event_count").ok();
         let ultima_esperada = checkpoint_anterior.get_i64("last_sequence").ok();
         let hash_esperado = checkpoint_anterior.get_str("rolling_hash").ok().map(str::to_owned);
-        let quantidade_defasada = quantidade_esperada
-            .is_some_and(|esperada| esperada > quantidade_anterior);
+        let quantidade_defasada = quantidade_esperada.is_some_and(|esperada| esperada > quantidade_anterior);
         if let Some(hash) = hash_esperado.as_deref() {
-            let checkpoint_confere = quantidade_esperada == Some(quantidade_anterior)
-                && ultima_esperada == Some(ultima_anterior)
-                && hash == hash_anterior;
-            if !checkpoint_confere
-                && !quantidade_defasada
-                && !reordenacao_pendente
-                && !sequencias_temporarias
-            {
+            let checkpoint_confere = quantidade_esperada == Some(quantidade_anterior) && ultima_esperada == Some(ultima_anterior) && hash == hash_anterior;
+            if !checkpoint_confere && !quantidade_defasada && !reordenacao_pendente && !sequencias_temporarias {
                 return Err("Historico Omega adulterado ou inconsistente antes da reconciliacao; GC bloqueado".to_owned());
             }
         }
@@ -299,8 +291,7 @@ impl ServicoArmazenamento {
         if houve_reconciliacao {
             self.reordenar_eventos_por_tempo().await?;
             if quantidade_defasada {
-                let (quantidade_recuperada, ultima_recuperada, hash_recuperado) =
-                    self.calcular_checkpoint_eventos().await?;
+                let (quantidade_recuperada, ultima_recuperada, hash_recuperado) = self.calcular_checkpoint_eventos().await?;
                 if quantidade_esperada != Some(quantidade_recuperada)
                     || ultima_esperada != Some(ultima_recuperada)
                     || hash_esperado.as_deref() != Some(hash_recuperado.as_str())
@@ -501,10 +492,7 @@ impl ServicoArmazenamento {
         use futures_util::TryStreamExt;
 
         self.referencias_meta
-            .update_one(
-                doc! { "_id": "eventos_v1" },
-                doc! { "$set": { "reordering": true } },
-            )
+            .update_one(doc! { "_id": "eventos_v1" }, doc! { "$set": { "reordering": true } })
             .await
             .map_err(|_| "Falha ao marcar reordenacao historica Omega".to_owned())?;
         let mut cursor = self
