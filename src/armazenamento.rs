@@ -1305,6 +1305,38 @@ mod testes_integracao {
                 .unwrap();
         }
 
+        for campo in ["active_generation", "active_generation_count"] {
+            servico
+                .referencias_meta
+                .update_one(doc! { "_id": "eventos_v1" }, doc! { "$unset": { campo: "" } })
+                .await
+                .unwrap();
+            assert!(
+                servico.verificar_referencias_lote("conta-checkpoint-degradado", std::slice::from_ref(&cas)).await.is_err(),
+                "GC deve ser bloqueado quando {campo} estiver ausente"
+            );
+            servico
+                .referencias_meta
+                .replace_one(doc! { "_id": "eventos_v1" }, original.clone())
+                .await
+                .unwrap();
+        }
+
+        servico
+            .referencias_meta
+            .update_one(
+                doc! { "_id": "eventos_v1" },
+                doc! { "$set": { "active_generation": "geracao-inexistente" } },
+            )
+            .await
+            .unwrap();
+        assert!(servico.verificar_referencias_lote("conta-checkpoint-degradado", std::slice::from_ref(&cas)).await.is_err());
+        servico
+            .referencias_meta
+            .replace_one(doc! { "_id": "eventos_v1" }, original)
+            .await
+            .unwrap();
+
         cliente.database(&banco_nome).drop().await.unwrap();
     }
 
