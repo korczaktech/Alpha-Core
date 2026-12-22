@@ -1245,7 +1245,7 @@ mod testes_integracao {
 
             assert!(servico.validar_checkpoint_eventos().await.is_err(), "{campo} ausente deve falhar fechado");
             assert!(
-                servico.verificar_referencias_lote("conta-checkpoint-degradado", &[cas.clone()]).await.is_err(),
+                servico.verificar_referencias_lote("conta-checkpoint-degradado", std::slice::from_ref(&cas)).await.is_err(),
                 "GC deve ser bloqueado quando {campo} estiver ausente"
             );
 
@@ -1389,7 +1389,6 @@ mod testes_integracao {
     #[tokio::test]
     #[ignore = "Executado pela CI com MongoDB descartavel"]
     async fn reconciliacao_reinsere_commit_antigo_antes_de_tombstone_recente() {
-        use super::PedidoCommitOmega;
         use mongodb::bson::doc;
         use std::time::{SystemTime, UNIX_EPOCH};
 
