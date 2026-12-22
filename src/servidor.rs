@@ -541,7 +541,7 @@ async fn autenticar_fundador(
         emissor: estado.configuracao.emissor_token.clone(),
         audiencia: estado.configuracao.audiencia_token.clone(),
         plano: Some("fundador".to_owned()),
-        identificador_token: Some(identificador_token.clone()),
+        identificador_token: Some(uuid::Uuid::new_v4().to_string()),
     };
     let jwt = encode(
         &Header::new(Algorithm::HS256),
