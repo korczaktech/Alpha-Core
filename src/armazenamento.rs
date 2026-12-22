@@ -231,7 +231,16 @@ impl ServicoArmazenamento {
             .await
             .map_err(|_| "Falha ao consultar commit Omega".to_owned())?
         {
-            return resultado_existente(&pedido, &existente);
+            let resultado = resultado_existente(&pedido, &existente)?;
+            self.atualizar_referencia(
+                &pedido.account_id,
+                &pedido.idempotency_key,
+                &pedido.manifest_hash,
+                &pedido.manifest,
+                pedido.created_at_unix,
+            )
+            .await?;
+            return Ok(resultado);
         }
 
         let manifest = mongodb::bson::to_bson(&pedido.manifest).map_err(|_| "entrada:Manifesto nao pode ser convertido para BSON".to_owned())?;
@@ -246,12 +255,22 @@ impl ServicoArmazenamento {
         };
 
         match self.commits.insert_one(documento).await {
-            Ok(_) => Ok(ResultadoCommitOmega {
-                confirmado: true,
-                repetido: false,
-                idempotency_key: pedido.idempotency_key,
-                manifest_hash: pedido.manifest_hash,
-            }),
+            Ok(_) => {
+                self.atualizar_referencia(
+                    &pedido.account_id,
+                    &pedido.idempotency_key,
+                    &pedido.manifest_hash,
+                    &pedido.manifest,
+                    pedido.created_at_unix,
+                )
+                .await?;
+                Ok(ResultadoCommitOmega {
+                    confirmado: true,
+                    repetido: false,
+                    idempotency_key: pedido.idempotency_key,
+                    manifest_hash: pedido.manifest_hash,
+                })
+            },
             Err(erro) if erro.to_string().contains("E11000") => {
                 let existente = self
                     .commits
@@ -259,7 +278,16 @@ impl ServicoArmazenamento {
                     .await
                     .map_err(|_| "Falha ao recuperar commit Omega concorrente".to_owned())?
                     .ok_or_else(|| "Falha ao recuperar commit Omega concorrente".to_owned())?;
-                resultado_existente(&pedido, &existente)
+                let resultado = resultado_existente(&pedido, &existente)?;
+                self.atualizar_referencia(
+                    &pedido.account_id,
+                    &pedido.idempotency_key,
+                    &pedido.manifest_hash,
+                    &pedido.manifest,
+                    pedido.created_at_unix,
+                )
+                .await?;
+                Ok(resultado)
             }
             Err(_) => Err("Falha ao persistir commit Omega".to_owned()),
         }
