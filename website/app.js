@@ -91,6 +91,7 @@ function connect(){
    if(page==="overview")loadOverview();
    if(page==="telemetry")loadTelemetry();
    if(page==="governance")loadGovernance();
+   if(page==="app")loadAppDashboard();
   }catch(error){
    auth=previousAuth;base=previousBase;
    message.textContent="Falha no login: "+error.message;
