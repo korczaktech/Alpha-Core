@@ -1351,101 +1351,70 @@ mod testes_integracao {
         let cliente = Client::with_uri_str(&uri).await.unwrap();
         let banco_nome = format!("alpha_core_omega_geracao_{}", uuid::Uuid::new_v4());
         let servico = ServicoArmazenamento::conectar(&cliente, &banco_nome).await.unwrap();
-        let cas_a = "d".repeat(64);
-        let cas_b = "e".repeat(64);
-        for (arquivo, cas, chave) in [
-            ("arquivo-geracao-a", cas_a.clone(), "commit-geracao-000001"),
-            ("arquivo-geracao-b", cas_b.clone(), "commit-geracao-000002"),
-        ] {
+        let mut cas_ids = Vec::new();
+
+        for indice in 0..32_u64 {
+            let cas = format!("{:064x}", indice + 1);
             let manifest = json!({
-                "file_id": arquivo,
+                "file_id": format!("arquivo-geracao-{indice:02}"),
                 "chunks": [{ "cas_id": cas }]
             });
-            let manifest_hash = blake3::hash(&serializar_manifesto_canonico(&manifest).unwrap()).to_hex().to_string();
+            let manifest_hash = blake3::hash(&serializar_manifesto_canonico(&manifest).unwrap())
+                .to_hex()
+                .to_string();
             servico
                 .confirmar(PedidoCommitOmega {
                     account_id: "conta-geracao".to_owned(),
-                    idempotency_key: chave.to_owned(),
+                    idempotency_key: format!("commit-geracao-{indice:08}"),
                     manifest_hash,
                     manifest,
-                    created_at_unix: 1_900_000_000,
+                    created_at_unix: 1_900_000_000 + indice,
                 })
                 .await
                 .unwrap();
+            cas_ids.push(cas);
         }
 
-        let metadata = servico.referencias_meta.find_one(doc! { "_id": "eventos_v1" }).await.unwrap().unwrap();
-        let geracao_anterior = metadata.get_str("active_generation").unwrap().to_owned();
-        let nova_geracao = uuid::Uuid::new_v4().to_string();
-        servico
-            .referencias
-            .insert_one(doc! {
-                "account_id": "conta-geracao",
-                "file_id": "arquivo-geracao-a",
-                "generation_id": &nova_geracao,
-                "idempotency_key": "commit-geracao-000001",
-                "manifest_hash": "a".repeat(64),
-                "cas_ids": [cas_a.clone()],
-                "updated_at_unix": 1_900_000_000_i64,
-                "sequence": 1_i64,
-                "deleted": false
-            })
+        let metadata = servico
+            .referencias_meta
+            .find_one(doc! { "_id": "eventos_v1" })
             .await
+            .unwrap()
             .unwrap();
-
+        let geracao_anterior = metadata.get_str("active_generation").unwrap().to_owned();
         let barreira = Arc::new(Barrier::new(2));
-        let escritor = {
+        let reconstrucao = {
             let servico = servico.clone();
             let barreira = barreira.clone();
-            let nova_geracao = nova_geracao.clone();
-            let cas_b = cas_b.clone();
-            let geracao_anterior = geracao_anterior.clone();
             tokio::spawn(async move {
                 barreira.wait().await;
-                tokio::time::sleep(std::time::Duration::from_millis(30)).await;
-                servico
-                    .referencias
-                    .insert_one(doc! {
-                        "account_id": "conta-geracao",
-                        "file_id": "arquivo-geracao-b",
-                        "generation_id": &nova_geracao,
-                        "idempotency_key": "commit-geracao-000002",
-                        "manifest_hash": "b".repeat(64),
-                        "cas_ids": [cas_b],
-                        "updated_at_unix": 1_900_000_001_i64,
-                        "sequence": 2_i64,
-                        "deleted": false
-                    })
-                    .await
-                    .unwrap();
-                servico
-                    .referencias_meta
-                    .update_one(
-                        doc! { "_id": "eventos_v1", "active_generation": &geracao_anterior },
-                        doc! { "$set": { "active_generation": &nova_geracao, "active_generation_count": 2_i64 } },
-                    )
-                    .await
-                    .unwrap();
+                servico.reconstruir_referencias().await.unwrap();
             })
         };
 
         barreira.wait().await;
-        for _ in 0..8 {
+        for _ in 0..30 {
             let referencias = servico
-                .verificar_referencias_lote("conta-geracao", &[cas_a.clone(), cas_b.clone()])
+                .verificar_referencias_lote("conta-geracao", &cas_ids)
                 .await
                 .unwrap();
-            assert_eq!(referencias.len(), 2);
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            assert_eq!(referencias.len(), cas_ids.len());
+            tokio::time::sleep(std::time::Duration::from_millis(2)).await;
         }
-        escritor.await.unwrap();
+        reconstrucao.await.unwrap();
 
         let referencias = servico
-            .verificar_referencias_lote("conta-geracao", &[cas_a.clone(), cas_b.clone()])
+            .verificar_referencias_lote("conta-geracao", &cas_ids)
             .await
             .unwrap();
-        assert_eq!(referencias.len(), 2);
-        assert_ne!(geracao_anterior, nova_geracao);
+        assert_eq!(referencias.len(), cas_ids.len());
+        let metadata_final = servico
+            .referencias_meta
+            .find_one(doc! { "_id": "eventos_v1" })
+            .await
+            .unwrap()
+            .unwrap();
+        assert_ne!(geracao_anterior, metadata_final.get_str("active_generation").unwrap());
         cliente.database(&banco_nome).drop().await.unwrap();
     }
 
