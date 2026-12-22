@@ -298,7 +298,7 @@ async fn consultar_perfil_fundador(
         .ok_or_else(|| resposta_evento(StatusCode::SERVICE_UNAVAILABLE, "aplicativo_sem_versao", "O aplicativo administrativo nao possui versao cadastrada"))?;
     let servico = obter_identidades(&estado)?;
     let perfil = servico
-        .consultar_perfil_fundador(&aplicativo, &versao)
+        .consultar_perfil_fundador(&estado.configuracao.url_api_publica, &aplicativo, &versao)
         .await
         .map_err(erro_identidade)?
         .ok_or_else(|| resposta_evento(StatusCode::NOT_FOUND, "perfil_fundador_nao_encontrado", "Nao existe uma chave ativa vinculada a um fundador"))?;
