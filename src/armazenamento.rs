@@ -1337,8 +1337,16 @@ mod testes_integracao {
 
         let owner = primeira.adquirir_bloqueio_distribuido().await.unwrap();
         assert!(segunda.adquirir_bloqueio_distribuido().await.is_err());
-        primeira.liberar_bloqueio_distribuido(&owner).await.unwrap();
+        primeira
+            .locks
+            .update_one(
+                doc! { "_id": "omega_references", "owner_id": &owner },
+                doc! { "$set": { "expires_at_unix": 0_i64 } },
+            )
+            .await
+            .unwrap();
         let owner_segundo = segunda.adquirir_bloqueio_distribuido().await.unwrap();
+        assert!(primeira.liberar_bloqueio_distribuido(&owner).await.is_err());
         segunda.liberar_bloqueio_distribuido(&owner_segundo).await.unwrap();
 
         cliente.database(&banco_nome).drop().await.unwrap();
