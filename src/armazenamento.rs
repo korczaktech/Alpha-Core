@@ -1071,9 +1071,7 @@ mod testes_integracao {
             "file_id": "arquivo-ordem",
             "chunks": [{ "cas_id": cas }]
         });
-        let manifest_hash = blake3::hash(&serializar_manifesto_canonico(&manifest).unwrap())
-            .to_hex()
-            .to_string();
+        let manifest_hash = blake3::hash(&serializar_manifesto_canonico(&manifest).unwrap()).to_hex().to_string();
         servico
             .confirmar(PedidoCommitOmega {
                 account_id: "conta-ordem".to_owned(),
