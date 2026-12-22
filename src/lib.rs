@@ -1,3 +1,4 @@
+pub mod armazenamento;
 pub mod configuracao;
 pub mod configuracao_central;
 pub mod criptografia;
