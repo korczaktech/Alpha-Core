@@ -17,7 +17,6 @@ pub struct ServicoSincronizacao {
     inscricoes: Collection<DocumentoInscricao>,
 }
 
-#[allow(dead_code)]
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct DocumentoDelta {
     #[serde(rename = "_id")]
@@ -36,7 +35,6 @@ struct DocumentoDelta {
     idempotencia: String,
 }
 
-#[allow(dead_code)]
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct DocumentoInscricao {
     #[serde(rename = "_id")]
@@ -220,6 +218,9 @@ impl ServicoSincronizacao {
             .await
             .map_err(|erro| format!("Falha ao ler inscricoes de sincronizacao: {erro}"))?
         {
+            if inscricao.id != format!("{}:{}", inscricao.aplicativo, inscricao.recurso) {
+                return Err("Inscricao de sincronizacao possui identificador inconsistente".to_owned());
+            }
             if inscricao.ativo
                 && inscricao.recurso == novo.recurso
                 && inscricao.aplicativo != origem
@@ -296,6 +297,13 @@ impl ServicoSincronizacao {
 
         let mut documentos = Vec::new();
         while let Some(delta) = cursor_documentos.try_next().await.map_err(|erro| format!("Falha ao ler deltas: {erro}"))? {
+            if delta.sujeito != sujeito
+                || delta.expira_em <= agora
+                || delta.expira_em_data.timestamp_millis() / 1000 != delta.expira_em
+                || delta.idempotencia.trim().is_empty()
+            {
+                return Err("Delta persistido possui campos inconsistentes; sincronizacao bloqueada".to_owned());
+            }
             documentos.push(delta);
         }
 

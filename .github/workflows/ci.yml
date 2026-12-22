@@ -72,6 +72,11 @@ jobs:
           MONGODB_URI_TESTE: mongodb://127.0.0.1:27017
         run: cargo test armazenamento::testes_integracao::rolling_hash_detecta_adulteracao_e_bloqueia_gc -- --ignored
 
+      - name: Test Omega degraded checkpoint fails closed in MongoDB
+        env:
+          MONGODB_URI_TESTE: mongodb://127.0.0.1:27017
+        run: cargo test armazenamento::testes_integracao::checkpoint_degradado_sem_hash_ou_contagem_bloqueia_gc -- --ignored
+
       - name: Test Omega historical tombstone reconciliation in MongoDB
         env:
           MONGODB_URI_TESTE: mongodb://127.0.0.1:27017

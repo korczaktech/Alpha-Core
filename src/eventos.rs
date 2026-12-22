@@ -14,7 +14,6 @@ pub struct ServicoEventos {
     inscricoes: Collection<DocumentoInscricao>,
 }
 
-#[allow(dead_code)]
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct DocumentoEvento {
     #[serde(rename = "_id")]
@@ -296,7 +295,15 @@ impl ServicoEventos {
                 break;
             };
 
-            let _ = evento.expira_em_data;
+            if evento.sujeito != sujeito
+                || evento.destino != aplicativo
+                || evento.estado != "em_entrega"
+                || evento.disponivel_em > agora
+                || evento.idempotencia.trim().is_empty()
+                || evento.expira_em_data.timestamp_millis() / 1000 != evento.expira_em
+            {
+                return Err("Evento persistido possui campos inconsistentes; entrega bloqueada".to_owned());
+            }
             recebidos.push(EventoRecebido {
                 id: evento.id,
                 id_evento: evento.id_evento,

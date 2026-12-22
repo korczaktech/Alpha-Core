@@ -1284,22 +1284,17 @@ mod testes_integracao {
             "chunks": [{ "cas_id": cas }]
         });
         let manifest_hash = blake3::hash(&serializar_manifesto_canonico(&manifest).unwrap()).to_hex().to_string();
-        servico
-            .confirmar(PedidoCommitOmega {
-                account_id: "conta-ordem".to_owned(),
-                idempotency_key: "commit-antigo-00000001".to_owned(),
-                manifest_hash,
-                manifest,
-                created_at_unix: agora.saturating_sub(120),
+        servico.commits
+            .insert_one(doc! {
+                "account_id": "conta-ordem",
+                "idempotency_key": "commit-antigo-00000001",
+                "manifest_hash": &manifest_hash,
+                "manifest": mongodb::bson::to_bson(&manifest).unwrap(),
+                "created_at_unix": i64::try_from(agora.saturating_sub(120)).unwrap()
             })
             .await
             .unwrap();
         servico.remover_referencia("conta-ordem", "arquivo-ordem").await.unwrap();
-        servico
-            .eventos
-            .delete_one(doc! { "_id": "commit:conta-ordem:commit-antigo-00000001" })
-            .await
-            .unwrap();
 
         let recuperado = ServicoArmazenamento::conectar(&cliente, &banco_nome).await.unwrap();
         let referencia = recuperado
