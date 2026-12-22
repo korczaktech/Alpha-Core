@@ -1876,9 +1876,9 @@ mod testes {
         chave: &SigningKey,
         chave_idempotencia: Option<&str>,
     ) -> Result<(u16, Vec<u8>), String> {
+        use sha2::{Digest, Sha256};
         use std::io::{Read, Write};
         use std::net::TcpStream;
-        use sha2::{Digest, Sha256};
 
         let data = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -1889,13 +1889,9 @@ mod testes {
         let hash_corpo = hex::encode(Sha256::digest(corpo));
         let hash_token = hex::encode(Sha256::digest(token.as_bytes()));
         let canonico = if let Some(idempotency_key) = chave_idempotencia {
-            format!(
-                "ALPHA-CORE-REQUEST-V2\n{metodo}\n{caminho}\nvault\n1.0.0\n{chave_id}\n{data}\n{nonce}\n{idempotency_key}\n{hash_token}\n{hash_corpo}"
-            )
+            format!("ALPHA-CORE-REQUEST-V2\n{metodo}\n{caminho}\nvault\n1.0.0\n{chave_id}\n{data}\n{nonce}\n{idempotency_key}\n{hash_token}\n{hash_corpo}")
         } else {
-            format!(
-                "ALPHA-CORE-REQUEST-V1\n{metodo}\n{caminho}\nvault\n1.0.0\n{chave_id}\n{data}\n{nonce}\n{hash_token}\n{hash_corpo}"
-            )
+            format!("ALPHA-CORE-REQUEST-V1\n{metodo}\n{caminho}\nvault\n1.0.0\n{chave_id}\n{data}\n{nonce}\n{hash_token}\n{hash_corpo}")
         };
         let assinatura = STANDARD.encode(chave.sign(canonico.as_bytes()).to_bytes());
         let versao_assinatura = if chave_idempotencia.is_some() { "2" } else { "1" };
@@ -1908,19 +1904,14 @@ mod testes {
         }
         requisicao.push_str("\r\n");
 
-        let mut stream = TcpStream::connect_timeout(&endereco, Duration::from_secs(5))
-            .map_err(|erro| erro.to_string())?;
-        stream
-            .set_read_timeout(Some(Duration::from_secs(20)))
-            .map_err(|erro| erro.to_string())?;
+        let mut stream = TcpStream::connect_timeout(&endereco, Duration::from_secs(5)).map_err(|erro| erro.to_string())?;
+        stream.set_read_timeout(Some(Duration::from_secs(20))).map_err(|erro| erro.to_string())?;
         stream
             .write_all(requisicao.as_bytes())
             .and_then(|_| stream.write_all(corpo))
             .map_err(|erro| erro.to_string())?;
         let mut resposta = Vec::new();
-        stream
-            .read_to_end(&mut resposta)
-            .map_err(|erro| erro.to_string())?;
+        stream.read_to_end(&mut resposta).map_err(|erro| erro.to_string())?;
         let separador = resposta
             .windows(4)
             .position(|janela| janela == b"\r\n\r\n")
@@ -1953,13 +1944,10 @@ mod testes {
         let (mut configuracao, chave) = configuracao_teste();
         configuracao.mongodb_uri = uri;
         configuracao.mongodb_banco = banco_nome.clone();
+        configuracao.versoes_aplicativos.insert("vault".to_owned(), vec!["1.0.0".to_owned()]);
         configuracao
-            .versoes_aplicativos
-            .insert("vault".to_owned(), vec!["1.0.0".to_owned()]);
-        configuracao.chaves_aplicativos.insert(
-            "vault".to_owned(),
-            HashMap::from([("omega-e2e-key".to_owned(), chave.verifying_key())]),
-        );
+            .chaves_aplicativos
+            .insert("vault".to_owned(), HashMap::from([("omega-e2e-key".to_owned(), chave.verifying_key())]));
         let armazenamento = ServicoArmazenamento::conectar(&cliente, &banco_nome).await.unwrap();
         let identidades = ServicoIdentidades::conectar(&cliente, &configuracao).await.unwrap();
         let aplicacao = construir_aplicacao_com_servicos(
@@ -2032,17 +2020,7 @@ mod testes {
 
         let mut omega_pronto = false;
         for _ in 0..100 {
-            if let Ok((status, _)) = requisicao_http_omega(
-                omega_endereco,
-                "GET",
-                "/health",
-                b"",
-                "application/json",
-                &token,
-                "omega-e2e-key",
-                &chave,
-                None,
-            ) {
+            if let Ok((status, _)) = requisicao_http_omega(omega_endereco, "GET", "/health", b"", "application/json", &token, "omega-e2e-key", &chave, None) {
                 if status == 200 {
                     omega_pronto = true;
                     break;
@@ -2126,11 +2104,8 @@ mod testes {
                 if caminho.extension().and_then(|valor| valor.to_str()) != Some("json") {
                     continue;
                 }
-                let documento: serde_json::Value =
-                    serde_json::from_slice(&fs::read(caminho).unwrap()).unwrap();
-                if documento["idempotency_key"] == idempotency_key
-                    && documento["callback_delivered"] == true
-                {
+                let documento: serde_json::Value = serde_json::from_slice(&fs::read(caminho).unwrap()).unwrap();
+                if documento["idempotency_key"] == idempotency_key && documento["callback_delivered"] == true {
                     callback_entregue = true;
                     break;
                 }
@@ -2170,8 +2145,7 @@ mod testes {
             .find(|caminho| caminho.extension().and_then(|valor| valor.to_str()) == Some("pack"))
             .expect("Packfile do upload nao encontrado");
         let pack = OpenOptions::new().write(true).open(&pack_path).unwrap();
-        pack.set_times(std::fs::FileTimes::new().set_modified(std::time::UNIX_EPOCH))
-            .unwrap();
+        pack.set_times(std::fs::FileTimes::new().set_modified(std::time::UNIX_EPOCH)).unwrap();
 
         let gc_body = serde_json::to_vec(&serde_json::json!({ "minimum_age_seconds": 3600 })).unwrap();
         let (gc_status, gc_resposta) = requisicao_http_omega(
