@@ -44,11 +44,7 @@ impl ServicoArmazenamento {
         Ok(Arc::new(Self { commits }))
     }
 
-    pub async fn verificar_referencias_lote(
-        &self,
-        account_id: &str,
-        cas_ids: &[String],
-    ) -> Result<Vec<String>, String> {
+    pub async fn verificar_referencias_lote(&self, account_id: &str, cas_ids: &[String]) -> Result<Vec<String>, String> {
         use futures_util::TryStreamExt;
         use std::collections::BTreeSet;
 
@@ -66,19 +62,19 @@ impl ServicoArmazenamento {
             "account_id": account_id,
             "manifest.chunks.cas_id": { "$in": &valores }
         };
-        let mut cursor = self.commits.find(filtro)
+        let mut cursor = self
+            .commits
+            .find(filtro)
             .projection(doc! { "_id": 0, "manifest.chunks.cas_id": 1 })
             .await
             .map_err(|_| "Falha ao consultar referencias de armazenamento".to_owned())?;
         let mut referenciados = BTreeSet::new();
-        while let Some(documento) = cursor.try_next().await
+        while let Some(documento) = cursor
+            .try_next()
+            .await
             .map_err(|_| "Falha ao percorrer referencias de armazenamento".to_owned())?
         {
-            if let Some(chunks) = documento
-                .get_document("manifest")
-                .ok()
-                .and_then(|manifesto| manifesto.get_array("chunks").ok())
-            {
+            if let Some(chunks) = documento.get_document("manifest").ok().and_then(|manifesto| manifesto.get_array("chunks").ok()) {
                 for chunk in chunks {
                     if let Some(cas) = chunk.as_document().and_then(|valor| valor.get_str("cas_id").ok()) {
                         let normalizado = cas.to_ascii_lowercase();
@@ -336,21 +332,27 @@ mod testes_integracao {
         assert!(!primeiro.repetido);
         assert!(repetido.confirmado);
         assert!(repetido.repetido);
-        let referenciados = servico.verificar_referencias_lote(
-            "conta-integracao",
-            &[
-                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned(),
-                "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".to_owned(),
-            ],
-        ).await.unwrap();
+        let referenciados = servico
+            .verificar_referencias_lote(
+                "conta-integracao",
+                &[
+                    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned(),
+                    "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".to_owned(),
+                ],
+            )
+            .await
+            .unwrap();
         assert_eq!(
             referenciados,
             vec!["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned()]
         );
-        let outra_conta = servico.verificar_referencias_lote(
-            "conta-que-nao-existe",
-            &["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned()],
-        ).await.unwrap();
+        let outra_conta = servico
+            .verificar_referencias_lote(
+                "conta-que-nao-existe",
+                &["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned()],
+            )
+            .await
+            .unwrap();
         assert!(outra_conta.is_empty());
 
         let mut conflito = pedido;
