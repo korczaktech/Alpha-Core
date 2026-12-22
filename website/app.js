@@ -13,6 +13,32 @@ async function carregarChavePrivada(){const db=await abrirBancoChaves();try{retu
 async function removerChavePrivada(){const db=await abrirBancoChaves();try{await new Promise((resolve,reject)=>{const tx=db.transaction("chaves","readwrite");tx.objectStore("chaves").delete("fundador");tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error)})}finally{db.close()}}
 async function key(){const chave=await carregarChavePrivada();if(!chave)throw Error("Nenhuma chave privada local. Informe a semente Ed25519 ou faça a primeira ativação.");return chave}
 async function validarParEd25519(seed,publica){const privada=await importarChave(seed),publicKey=await crypto.subtle.importKey("raw",un64(publica),{name:"Ed25519"},false,["verify"]),desafio=crypto.getRandomValues(new Uint8Array(32)),assinatura=await crypto.subtle.sign("Ed25519",privada,desafio);if(!await crypto.subtle.verify("Ed25519",publicKey,assinatura,desafio))throw Error("A chave pública não corresponde à semente privada.");return privada}
+async function cifrarSementePrivada(seed,senha){
+ const bytes=un64(seed);
+ if(bytes.length!==32)throw Error("A semente Ed25519 deve conter 32 bytes.");
+ if(senha.length<16)throw Error("A senha do cofre precisa ter ao menos 16 caracteres.");
+ const salt=crypto.getRandomValues(new Uint8Array(16)),iv=crypto.getRandomValues(new Uint8Array(12));
+ const material=await crypto.subtle.importKey("raw",new TextEncoder().encode(senha),"PBKDF2",false,["deriveKey"]);
+ const chave=await crypto.subtle.deriveKey({name:"PBKDF2",hash:"SHA-256",salt,iterations:600000},material,{name:"AES-GCM",length:256},false,["encrypt"]);
+ const cifrado=await crypto.subtle.encrypt({name:"AES-GCM",iv},chave,bytes);
+ return {algoritmo:"PBKDF2-SHA-256/AES-256-GCM",salt_base64:b64(salt),nonce_base64:b64(iv),cifrado_base64:b64(cifrado),iteracoes:600000};
+}
+async function decifrarSementePrivada(envelope,senha){
+ if(!envelope||envelope.algoritmo!=="PBKDF2-SHA-256/AES-256-GCM"||envelope.iteracoes!==600000)throw Error("O MongoDB ainda não possui uma semente privada cifrada para esta chave.");
+ const material=await crypto.subtle.importKey("raw",new TextEncoder().encode(senha),"PBKDF2",false,["deriveKey"]);
+ const chave=await crypto.subtle.deriveKey({name:"PBKDF2",hash:"SHA-256",salt:un64(envelope.salt_base64),iterations:envelope.iteracoes},material,{name:"AES-GCM",length:256},false,["decrypt"]);
+ const bytes=await crypto.subtle.decrypt({name:"AES-GCM",iv:un64(envelope.nonce_base64)},chave,un64(envelope.cifrado_base64));
+ if(bytes.byteLength!==32)throw Error("A semente privada recuperada possui tamanho inválido.");
+ return b64(bytes);
+}
+async function carregarPerfilFundador(){
+ const resposta=await fetch(base+"/api/v1/identidades/perfil-fundador",{cache:"no-store"});
+ let dados={};try{dados=await resposta.json()}catch{}
+ if(resposta.status===404)return null;
+ if(!resposta.ok)throw Error(resposta.status+" "+(dados.codigo||"erro")+": "+(dados.mensagem||resposta.statusText));
+ return dados;
+}
+
 async function signed(path,body={}){if(!auth?.token)throw Error("Console desconectado. Configure as credenciais.");const payload=JSON.stringify(body),bytes=new TextEncoder().encode(payload),time=String(Math.floor(Date.now()/1000)),nc=nonce(),th=hex(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(auth.token))),bh=hex(await crypto.subtle.digest("SHA-256",bytes)),canonical=["ALPHA-CORE-REQUEST-V1","POST",path,auth.app,auth.version,auth.keyId,time,nc,th,bh].join("\n"),sig=await crypto.subtle.sign("Ed25519",await key(),new TextEncoder().encode(canonical));const r=await fetch(base+path,{method:"POST",cache:"no-store",headers:{"content-type":"application/json",authorization:"Bearer "+auth.token,"x-aplicativo":auth.app,"x-versao-aplicativo":auth.version,"x-chave-id":auth.keyId,"x-data-assinatura":time,"x-nonce":nc,"x-assinatura":b64(sig),"x-versao-assinatura":"1"},body:payload});let data;try{data=await r.json()}catch{data={}}if(!r.ok)throw Error(r.status+" "+(data.codigo||"erro")+": "+(data.mensagem||r.statusText));return data}
 async function loginAssinado(body={}){const payload=JSON.stringify(body),bytes=new TextEncoder().encode(payload),time=String(Math.floor(Date.now()/1000)),nc=nonce(),th=hex(await crypto.subtle.digest("SHA-256",new Uint8Array())),bh=hex(await crypto.subtle.digest("SHA-256",bytes)),canonical=["ALPHA-CORE-REQUEST-V1","POST","/api/v1/identidades/login",auth.app,auth.version,auth.keyId,time,nc,th,bh].join("\n"),sig=await crypto.subtle.sign("Ed25519",await key(),new TextEncoder().encode(canonical));const r=await fetch(base+"/api/v1/identidades/login",{method:"POST",cache:"no-store",headers:{"content-type":"application/json","x-aplicativo":auth.app,"x-versao-aplicativo":auth.version,"x-chave-id":auth.keyId,"x-data-assinatura":time,"x-nonce":nc,"x-assinatura":b64(sig),"x-versao-assinatura":"1"},body:payload});let data;try{data=await r.json()}catch{data={}}if(!r.ok)throw Error(r.status+" "+(data.codigo||"erro")+": "+(data.mensagem||r.statusText));return data}
 async function recuperarAcesso(body,credencial){const r=await fetch(base+"/api/v1/identidades/recuperar-fundador",{method:"POST",cache:"no-store",headers:{"content-type":"application/json","x-token-recuperacao":credencial,"x-aplicativo":auth.app,"x-versao-aplicativo":auth.version},body:JSON.stringify(body)});let data;try{data=await r.json()}catch{data={}}if(!r.ok)throw Error(r.status+" "+(data.codigo||"erro")+": "+(data.mensagem||r.statusText));return data}
@@ -21,68 +47,111 @@ async function pub(path){const r=await fetch(base+path,{cache:"no-store"});const
 function metric(a,b,c=""){return '<div class="metric"><label>'+a+'</label><strong>'+b+'</strong><small>'+c+'</small></div>'}function table(head,rows,empty="Nenhum registro retornado."){if(!rows?.length)return '<div class="empty">'+empty+'</div>';return '<div class="table-wrap"><table><thead><tr>'+head.map(x=>'<th>'+x+'</th>').join("")+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(x=>'<td>'+x+'</td>').join("")+'</tr>').join("")+'</tbody></table></div>'}
 function connect(){
  const e=$("#connection-form");
- e.innerHTML='<div class="section-head"><h2>Login administrativo</h2><p>Autenticação de fundador por chave Ed25519.</p></div><form id="auth-form" class="panel panel-pad"><div class="form-grid"><div class="field"><label>URL da API</label><input name="api" type="url" value="'+esc(auth?.api||API)+'" required></div><div class="field"><label>Aplicativo</label><input name="app" value="'+esc(auth?.app||"alpha-admin")+'" readonly required></div><div class="field"><label>Versão cadastrada</label><input name="version" value="'+esc(auth?.version||"1.0.0")+'" required></div><div class="field"><label>Identificador da chave</label><input name="keyId" value="'+esc(auth?.keyId||"admin-web-01")+'" required></div><div class="field full"><label>Semente privada Ed25519 (Base64, 32 bytes)</label><input name="seed" type="password" autocomplete="off"><span class="help">Opcional se a chave não exportável já estiver armazenada neste navegador. A semente não é enviada à API nem gravada como texto no sessionStorage.</span></div></div><div class="form-actions"><button class="button" id="login-button" type="submit">Entrar no console</button><button class="button secondary" type="button" id="clear-auth">Desconectar e apagar chave local</button><span id="auth-msg" class="help" role="status"></span></div></form><details class="panel panel-pad" style="margin-top:16px"><summary><strong>Primeira ativação ou recuperação</strong></summary><p class="help">Gere um par com <code>cargo run --release -- gerar-chave-recuperacao</code> e uma credencial com <code>cargo run --release -- gerar-credencial-recuperacao</code>. Cole aqui os valores exibidos localmente. A credencial de recuperação é usada uma vez e não será armazenada pelo navegador.</p><form id="recovery-form"><div class="form-grid"><div class="field full"><label>Credencial de recuperação</label><input name="credential" type="password" autocomplete="off" required></div><div class="field"><label>Novo identificador da chave</label><input name="keyId" autocomplete="off" required></div><div class="field"><label>Sujeito fundador (opcional)</label><input name="subject" autocomplete="off"></div><div class="field full"><label>Chave pública Ed25519 (Base64)</label><input name="publicKey" autocomplete="off" required></div><div class="field full"><label>Semente privada Ed25519 (Base64, 32 bytes)</label><input name="seed" type="password" autocomplete="off" required></div></div><div class="form-actions"><button class="button" id="recovery-button" type="submit">Recuperar e ativar</button><span id="recovery-msg" class="help" role="status"></span></div></form></details><div class="notice" style="margin-top:12px">Esta é uma console web temporária. A chave privada é importada como CryptoKey não exportável no IndexedDB do navegador. Para uso definitivo, o aplicativo Android deve manter a chave no Android Keystore.</div>';
-
- $("#auth-form").onsubmit=async event=>{
+ e.innerHTML='<div class="section-head"><h2>Login administrativo</h2><p>Configuração carregada do registro de identidade no MongoDB.</p></div><form id="auth-form" class="panel panel-pad"><div class="form-grid"><div class="field"><label>URL da API</label><input name="api" type="url" value="'+esc(auth?.api||API)+'" required></div><div class="field"><label>Aplicativo</label><input name="app" value="'+esc(auth?.app||"alpha-admin")+'" readonly required></div><div class="field"><label>Versão cadastrada</label><input name="version" value="'+esc(auth?.version||"")+'" readonly required></div><div class="field"><label>Identificador da chave</label><input name="keyId" value="'+esc(auth?.keyId||"")+'" readonly required></div><div class="field full"><label>Semente privada Ed25519 (Base64)</label><input name="seed" type="password" autocomplete="off"><span class="help">A semente é recuperada cifrada do MongoDB e decifrada somente neste navegador.</span></div><div class="field full"><label>Senha para desbloquear a semente privada</label><input name="vaultPassword" type="password" autocomplete="current-password" required><span class="help">Esta senha não é enviada à API. Sem ela, não é possível recuperar a semente cifrada.</span></div></div><div class="form-actions"><button class="button" id="login-button" type="submit">Entrar no console</button><button class="button secondary" type="button" id="clear-auth">Desconectar e apagar chave local</button><span id="auth-msg" class="help" role="status"></span></div></form><details class="panel panel-pad" style="margin-top:16px"><summary><strong>Primeira ativação ou recuperação</strong></summary><p class="help">A recuperação grava a chave pública e a semente privada cifrada no MongoDB. Crie uma senha exclusiva de pelo menos 16 caracteres e guarde-a em um gerenciador seguro.</p><form id="recovery-form"><div class="form-grid"><div class="field full"><label>Credencial de recuperação</label><input name="credential" type="password" autocomplete="off" required></div><div class="field"><label>Novo identificador da chave</label><input name="keyId" autocomplete="off" required></div><div class="field"><label>Sujeito fundador (opcional)</label><input name="subject" autocomplete="off"></div><div class="field full"><label>Chave pública Ed25519 (Base64)</label><input name="publicKey" autocomplete="off" required></div><div class="field full"><label>Semente privada Ed25519 (Base64, 32 bytes)</label><input name="seed" type="password" autocomplete="off" required></div><div class="field full"><label>Nova senha do cofre (mínimo 16 caracteres)</label><input name="vaultPassword" type="password" autocomplete="new-password" minlength="16" required></div></div><div class="form-actions"><button class="button" id="recovery-button" type="submit">Recuperar e salvar no MongoDB</button><span id="recovery-msg" class="help" role="status"></span></div></form></details><div class="notice" style="margin-top:12px">A semente é cifrada no navegador com PBKDF2-SHA-256 e AES-256-GCM antes de ser enviada. O MongoDB armazena somente o envelope cifrado; a senha e a semente em texto puro não são enviadas nem armazenadas no servidor.</div>';
+ const authForm=$("#auth-form");
+ const recoveryForm=$("#recovery-form");
+ const preencherPerfil=perfil=>{
+  if(!perfil)return;
+  authForm.elements.namedItem("app").value=perfil.aplicativo;
+  authForm.elements.namedItem("version").value=perfil.versao_aplicativo;
+  authForm.elements.namedItem("keyId").value=perfil.identificador_chave;
+ };
+ const obterPerfil=async()=>{
+  base=authForm.elements.namedItem("api").value.trim().replace(/\/$/,"");
+  const perfil=await carregarPerfilFundador();
+  if(perfil){perfilFundador=perfil;preencherPerfil(perfil);}
+  return perfil;
+ };
+ obterPerfil().then(perfil=>{
+  const message=$("#auth-msg");
+  if(perfil){
+   message.textContent=perfil.semente_privada_cifrada?"Perfil, versão, chave e envelope cifrado carregados do MongoDB.":"Chave encontrada no MongoDB, mas ainda sem semente privada cifrada. Faça a recuperação para cadastrá-la.";
+  }else{
+   message.textContent="Perfil de fundador não encontrado. Faça a primeira ativação/recuperação.";
+  }
+ }).catch(error=>{$("#auth-msg").textContent="Não foi possível carregar o perfil do MongoDB: "+error.message;});
+ authForm.onsubmit=async event=>{
   event.preventDefault();
   const form=event.currentTarget,button=$("#login-button"),message=$("#auth-msg");
   const candidate=Object.fromEntries(new FormData(form));
   candidate.api=candidate.api.trim().replace(/\/$/,"");
-  const seed=(candidate.seed||"").trim();delete candidate.seed;
+  const seedInformada=(candidate.seed||"").trim(),senha=candidate.vaultPassword||"";
+  delete candidate.seed;delete candidate.vaultPassword;
   const previousAuth=auth,previousBase=base;
   auth=candidate;base=candidate.api;
-  button.disabled=true;message.textContent="Assinando e autenticando na API...";
+  button.disabled=true;message.textContent="Carregando perfil e desbloqueando chave do MongoDB...";
   try{
-   if(seed)await guardarChavePrivada(await importarChave(seed));
-   else if(!await carregarChavePrivada())throw Error("Informe a semente privada ou faça a primeira ativação.");
+   const perfil=await obterPerfil();
+   if(!perfil)throw Error("O registro do fundador não foi encontrado no MongoDB.");
+   candidate.app=perfil.aplicativo;candidate.version=perfil.versao_aplicativo;candidate.keyId=perfil.identificador_chave;
+   auth=candidate;
+   let seed=seedInformada;
+   if(!seed){
+    if(!perfil.semente_privada_cifrada)throw Error("Não existe semente privada cifrada no MongoDB. Execute a recuperação para cadastrar uma.");
+    seed=await decifrarSementePrivada(perfil.semente_privada_cifrada,senha);
+   }
+   const privada=await validarParEd25519(seed,perfil.chave_publica);
+   await guardarChavePrivada(privada);
    const data=await loginAssinado({});
    auth={...candidate,token:data.jwt_administrativo};
    sessionStorage.setItem(STORE,JSON.stringify(auth));
    form.elements.namedItem("seed").value="";
+   form.elements.namedItem("vaultPassword").value="";
    message.textContent="Login concluído. Sessão válida até "+new Date(data.expira_em_unix*1000).toLocaleString("pt-BR")+".";
    state("Fundador autenticado","ok");
    if(page==="overview")loadOverview();
    if(page==="telemetry")loadTelemetry();
-  if(page==="governance")loadGovernance();
+   if(page==="governance")loadGovernance();
   }catch(error){
    auth=previousAuth;base=previousBase;
    message.textContent="Falha no login: "+error.message;
    state("Falha na autenticação","fail");
   }finally{button.disabled=false}
  };
-
- $("#recovery-form").onsubmit=async event=>{
+ recoveryForm.onsubmit=async event=>{
   event.preventDefault();
   const form=event.currentTarget,button=$("#recovery-button"),message=$("#recovery-msg");
   const recovery=Object.fromEntries(new FormData(form));
-  const common=Object.fromEntries(new FormData($("#auth-form")));
-  const candidate={api:common.api.trim().replace(/\/$/,""),app:common.app,version:common.version,keyId:recovery.keyId.trim()};
+  const api=authForm.elements.namedItem("api").value.trim().replace(/\/$/,"");
   const previousAuth=auth,previousBase=base;
-  button.disabled=true;message.textContent="Validando o par de chaves e a credencial...";
-  auth=candidate;base=candidate.api;
+  button.disabled=true;message.textContent="Validando o par e cifrando a semente no navegador...";
   try{
-   const chavePrivada=await validarParEd25519(recovery.seed.trim(),recovery.publicKey.trim());
-   await guardarChavePrivada(chavePrivada);
-   const pedido={identificador_chave:candidate.keyId,chave_publica:recovery.publicKey.trim()};
+   base=api;
+   const perfil=await carregarPerfilFundador().catch(error=>{if(error.message.includes("404"))return null;throw error;});
+   const app=perfil?.aplicativo||"alpha-admin";
+   const version=perfil?.versao_aplicativo||authForm.elements.namedItem("version").value.trim()||"1.0.0";
+   const keyId=recovery.keyId.trim();
+   const seed=recovery.seed.trim();
+   const senha=recovery.vaultPassword;
+   if(senha.length<16)throw Error("A senha do cofre precisa ter ao menos 16 caracteres.");
+   const privada=await validarParEd25519(seed,recovery.publicKey.trim());
+   const envelope=await cifrarSementePrivada(seed,senha);
+   const candidate={api,app,version,keyId};
+   auth=candidate;
+   const pedido={identificador_chave:keyId,chave_publica:recovery.publicKey.trim(),envelope_semente_privada:envelope};
    if(recovery.subject.trim())pedido.sujeito_fundador=recovery.subject.trim();
    const data=await recuperarAcesso(pedido,recovery.credential.trim());
+   await guardarChavePrivada(privada);
    auth={...candidate,token:data.jwt_administrativo};
    sessionStorage.setItem(STORE,JSON.stringify(auth));
-   $("#auth-form").elements.namedItem("keyId").value=candidate.keyId;
-   $("#auth-form").elements.namedItem("seed").value="";
+   authForm.elements.namedItem("app").value=app;
+   authForm.elements.namedItem("version").value=version;
+   authForm.elements.namedItem("keyId").value=keyId;
+   authForm.elements.namedItem("seed").value="";
+   authForm.elements.namedItem("vaultPassword").value="";
    form.reset();
-   message.textContent="Acesso recuperado e sessão administrativa criada.";
+   perfilFundador=await carregarPerfilFundador();
+   message.textContent="Semente privada cifrada e chave pública salvas no MongoDB. Sessão administrativa criada.";
    state("Fundador autenticado","ok");
    if(page==="overview")loadOverview();
    if(page==="telemetry")loadTelemetry();
-  if(page==="governance")loadGovernance();
+   if(page==="governance")loadGovernance();
   }catch(error){
    auth=previousAuth;base=previousBase;
    message.textContent="Falha na recuperação: "+error.message;
    state("Recuperação recusada","fail");
   }finally{button.disabled=false}
  };
-
  $("#clear-auth").onclick=async()=>{
   sessionStorage.removeItem(STORE);auth=null;base=API;
   await removerChavePrivada().catch(()=>{});
