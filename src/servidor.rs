@@ -25,7 +25,7 @@ use crate::identidades::{
     validar_identificador,
 };
 use crate::modelos::{DadosToken, IdentidadeAutenticada, RespostaErro, RespostaGateway, RespostaSaude};
-use crate::seguranca::{PartesAssinatura, data_dentro_da_validade, montar_conteudo_assinado, validar_token, validade_nonce};
+use crate::seguranca::{PartesAssinatura, data_dentro_da_validade, montar_conteudo_assinado, validade_nonce, validar_token};
 use crate::sincronizacao::{ConsultaDeltas, NovaInscricaoSincronizacao, NovoDelta, ResultadoConsultaDeltas, ResultadoPublicacaoDelta, ServicoSincronizacao};
 use crate::telemetria::{RegistroAuditoriaAgregada, ResumoTelemetria, SaudePrivada, ServicoTelemetria};
 use crate::{NOME_SERVICO, VERSAO_SERVICO};
@@ -832,7 +832,10 @@ async fn introspectar_token_omega(
     Json(pedido): Json<PedidoIntrospeccaoTokenOmega>,
 ) -> Result<Json<RespostaIntrospeccaoTokenOmega>, (StatusCode, Json<RespostaErro>)> {
     if identidade.aplicativo != "vault"
-        || !identidade.permissoes.iter().any(|permissao| permissao == "omega:auth:validate" || permissao == "admin:*")
+        || !identidade
+            .permissoes
+            .iter()
+            .any(|permissao| permissao == "omega:auth:validate" || permissao == "admin:*")
     {
         return Err(resposta_evento(
             StatusCode::FORBIDDEN,
@@ -841,9 +844,8 @@ async fn introspectar_token_omega(
         ));
     }
 
-    let dados = validar_token(&pedido.token, &estado.configuracao).map_err(|_| {
-        resposta_evento(StatusCode::UNAUTHORIZED, "token_invalido", "O token do cliente nao e valido")
-    })?;
+    let dados = validar_token(&pedido.token, &estado.configuracao)
+        .map_err(|_| resposta_evento(StatusCode::UNAUTHORIZED, "token_invalido", "O token do cliente nao e valido"))?;
     if dados.aplicativo != pedido.aplicativo || dados.identificador_chave != pedido.identificador_chave {
         return Err(resposta_evento(
             StatusCode::FORBIDDEN,
@@ -859,7 +861,9 @@ async fn introspectar_token_omega(
             "A versao do aplicativo nao esta autorizada",
         ));
     }
-    if !estado.configuracao.chaves_aplicativos
+    if !estado
+        .configuracao
+        .chaves_aplicativos
         .get(&pedido.aplicativo)
         .is_some_and(|chaves| chaves.contains_key(&pedido.identificador_chave))
     {
@@ -869,7 +873,11 @@ async fn introspectar_token_omega(
             "A chave publica do aplicativo nao esta cadastrada",
         ));
     }
-    if !dados.permissoes.iter().any(|permissao| permissao == "gateway:acessar" || permissao == "admin:*") {
+    if !dados
+        .permissoes
+        .iter()
+        .any(|permissao| permissao == "gateway:acessar" || permissao == "admin:*")
+    {
         return Err(resposta_evento(
             StatusCode::FORBIDDEN,
             "permissao_insuficiente",
