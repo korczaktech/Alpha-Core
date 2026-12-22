@@ -128,6 +128,7 @@ fn construir_aplicacao_com_servicos(
         .route("/api/v1/sincronizacao/deltas", post(publicar_delta))
         .route("/api/v1/armazenamento/commits", post(registrar_commit_omega))
         .route("/api/v1/armazenamento/gc/verify-orphans", post(verificar_orfaos_omega))
+        .route("/api/v1/armazenamento/referencias/remover", post(remover_referencia_omega))
         .route("/api/v1/privado/armazenamento/servico/token", post(emitir_token_servico_omega))
         .route("/api/v1/sincronizacao/consultar", post(consultar_deltas))
         .route("/api/v1/telemetria/heartbeat", post(registrar_heartbeat))
@@ -958,6 +959,7 @@ async fn emitir_token_servico_omega(
         "omega:commit:all".to_owned(),
         "omega:auth:validate".to_owned(),
         "omega:gc:verify".to_owned(),
+        "omega:references:manage".to_owned(),
     ];
     let identificador_token = uuid::Uuid::new_v4().to_string();
     let dados = DadosToken {
@@ -1035,6 +1037,40 @@ async fn verificar_orfaos_omega(
         account_id: pedido.account_id,
         referenced_cas_ids: referenciados,
     }))
+}
+
+#[derive(Debug, Deserialize)]
+struct PedidoRemoverReferenciaOmega {
+    account_id: String,
+    file_id: String,
+}
+
+async fn remover_referencia_omega(
+    State(estado): State<EstadoAplicacao>,
+    Extension(identidade): Extension<IdentidadeAutenticada>,
+    Json(pedido): Json<PedidoRemoverReferenciaOmega>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<RespostaErro>)> {
+    if identidade.aplicativo != "vault"
+        || !identidade.permissoes.iter().any(|permissao| {
+            permissao == "omega:references:manage" || permissao == "admin:*"
+        })
+    {
+        return Err(resposta_evento(
+            StatusCode::FORBIDDEN,
+            "permissao_insuficiente",
+            "A identidade nao pode remover referencias logicas do Omega",
+        ));
+    }
+    let servico = obter_armazenamento(&estado)?;
+    servico
+        .remover_referencia(&pedido.account_id, &pedido.file_id)
+        .await
+        .map_err(|_| resposta_evento(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "referencia_omega_indisponivel",
+            "Nao foi possivel remover a referencia logica no MongoDB",
+        ))?;
+    Ok(Json(serde_json::json!({"removida":true,"account_id":pedido.account_id,"file_id":pedido.file_id})))
 }
 
 async fn registrar_commit_omega(
