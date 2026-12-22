@@ -107,9 +107,7 @@ fn canonicalizar_json(value: &Value) -> Value {
             }
             Value::Object(canonical)
         }
-        Value::Array(values) => {
-            Value::Array(values.iter().map(canonicalizar_json).collect())
-        }
+        Value::Array(values) => Value::Array(values.iter().map(canonicalizar_json).collect()),
         value => value.clone(),
     }
 }
