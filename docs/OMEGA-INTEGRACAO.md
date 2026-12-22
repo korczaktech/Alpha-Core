@@ -61,3 +61,22 @@ O JWT de servico e a chave privada nao devem ser reutilizados por clientes nem p
 ## Testes
 
 A CI valida formatacao, lint e testes unitarios de validacao de envelope. A validacao operacional completa exige um JWT de servico real, uma chave publica registrada e uma chamada autenticada contra o Alpha Core conectado ao MongoDB de teste.
+
+
+## Introspeccao de tokens de cliente
+
+`POST /api/v1/gateway/introspect` recebe o JWT do cliente, aplicativo, versao e identificador da chave. A rota exige identidade de servico `vault` com `omega:auth:validate`. O Alpha Core valida assinatura HS256, emissor, audiencia, expiracao, revogacao, aplicativo, versao permitida e chave cadastrada. A resposta retorna sujeito, aplicativo, chave, permissoes e expiracao; Omega mantem cache local por no maximo 30 segundos.
+
+O segredo HS256 permanece somente no Alpha Core. Omega nao recebe nem armazena esse segredo.
+
+## Emissao do token de servico
+
+`POST /api/v1/privado/armazenamento/servico/token` e uma rota administrativa que exige sessao de fundador confirmada no MongoDB e permissao `identidade:gerenciar`. O corpo recebe `identificador_chave` e `versao_aplicativo`. A rota confirma que a chave publica e a versao estao cadastradas para `vault` em `configuracao_sistema` e emite um JWT de 30 dias com:
+
+- `gateway:acessar`
+- `omega:commit:all`
+- `omega:auth:validate`
+
+A chave publica do servico deve estar previamente registrada no documento `configuracao_sistema` (`_id: "principal"`) nos campos `chaves_aplicativos.vault` e `versoes_aplicativos.vault`. A chave privada correspondente fica somente no ambiente do Omega. O endpoint retorna o JWT uma unica vez; ele nao persiste o valor bruto no MongoDB.
+
+O token e privilegiado porque pode registrar commits de qualquer conta e consultar a validade de tokens de clientes. A chave deve ser exclusiva do processo Omega e rotacionada quando houver suspeita de exposicao.
