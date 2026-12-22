@@ -1270,6 +1270,10 @@ mod testes_integracao {
         );
         servico.referencias_meta.replace_one(doc! { "_id": "eventos_v1" }, original).await.unwrap();
 
+        servico.referencias_meta.delete_one(doc! { "_id": "eventos_v1" }).await.unwrap();
+        assert!(servico.validar_checkpoint_eventos().await.is_err());
+        assert!(servico.reconstruir_referencias().await.is_err());
+
         cliente.database(&banco_nome).drop().await.unwrap();
     }
 
