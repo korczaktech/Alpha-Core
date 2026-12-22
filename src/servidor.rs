@@ -1808,8 +1808,7 @@ mod testes {
 
         let chave_idempotencia = "omega-http-idempotencia-0001";
         let criar_requisicao = |nonce: &str, manifest: Value| {
-            let manifest_hash =
-                blake3::hash(&serializar_manifesto_canonico(&manifest).unwrap()).to_hex().to_string();
+            let manifest_hash = blake3::hash(&serializar_manifesto_canonico(&manifest).unwrap()).to_hex().to_string();
             let corpo = serde_json::to_vec(&json!({
                 "account_id": "conta-http-integracao",
                 "idempotency_key": chave_idempotencia,
