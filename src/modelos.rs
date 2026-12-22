@@ -27,6 +27,7 @@ pub struct IdentidadeAutenticada {
     pub sujeito: String,
     pub aplicativo: String,
     pub versao: String,
+    pub identificador_chave: String,
     pub permissoes: Vec<String>,
     pub plano: Option<String>,
 }
