@@ -1281,29 +1281,36 @@ mod testes_integracao {
                 "chunks": [{ "cas_id": cas }]
             });
             let manifest_hash = blake3::hash(&serializar_manifesto_canonico(&manifest).unwrap()).to_hex().to_string();
-            servico.confirmar(PedidoCommitOmega {
-                account_id: "conta-geracao".to_owned(),
-                idempotency_key: chave.to_owned(),
-                manifest_hash,
-                manifest,
-                created_at_unix: 1_900_000_000,
-            }).await.unwrap();
+            servico
+                .confirmar(PedidoCommitOmega {
+                    account_id: "conta-geracao".to_owned(),
+                    idempotency_key: chave.to_owned(),
+                    manifest_hash,
+                    manifest,
+                    created_at_unix: 1_900_000_000,
+                })
+                .await
+                .unwrap();
         }
 
         let metadata = servico.referencias_meta.find_one(doc! { "_id": "eventos_v1" }).await.unwrap().unwrap();
         let geracao_anterior = metadata.get_str("active_generation").unwrap().to_owned();
         let nova_geracao = uuid::Uuid::new_v4().to_string();
-        servico.referencias.insert_one(doc! {
-            "account_id": "conta-geracao",
-            "file_id": "arquivo-geracao-a",
-            "generation_id": &nova_geracao,
-            "idempotency_key": "commit-geracao-000001",
-            "manifest_hash": "a".repeat(64),
-            "cas_ids": [cas_a.clone()],
-            "updated_at_unix": 1_900_000_000_i64,
-            "sequence": 1_i64,
-            "deleted": false
-        }).await.unwrap();
+        servico
+            .referencias
+            .insert_one(doc! {
+                "account_id": "conta-geracao",
+                "file_id": "arquivo-geracao-a",
+                "generation_id": &nova_geracao,
+                "idempotency_key": "commit-geracao-000001",
+                "manifest_hash": "a".repeat(64),
+                "cas_ids": [cas_a.clone()],
+                "updated_at_unix": 1_900_000_000_i64,
+                "sequence": 1_i64,
+                "deleted": false
+            })
+            .await
+            .unwrap();
 
         let barreira = Arc::new(Barrier::new(2));
         let escritor = {
@@ -1315,39 +1322,47 @@ mod testes_integracao {
             tokio::spawn(async move {
                 barreira.wait().await;
                 tokio::time::sleep(std::time::Duration::from_millis(30)).await;
-                servico.referencias.insert_one(doc! {
-                    "account_id": "conta-geracao",
-                    "file_id": "arquivo-geracao-b",
-                    "generation_id": &nova_geracao,
-                    "idempotency_key": "commit-geracao-000002",
-                    "manifest_hash": "b".repeat(64),
-                    "cas_ids": [cas_b],
-                    "updated_at_unix": 1_900_000_001_i64,
-                    "sequence": 2_i64,
-                    "deleted": false
-                }).await.unwrap();
-                servico.referencias_meta.update_one(
-                    doc! { "_id": "eventos_v1", "active_generation": &geracao_anterior },
-                    doc! { "$set": { "active_generation": &nova_geracao } },
-                ).await.unwrap();
+                servico
+                    .referencias
+                    .insert_one(doc! {
+                        "account_id": "conta-geracao",
+                        "file_id": "arquivo-geracao-b",
+                        "generation_id": &nova_geracao,
+                        "idempotency_key": "commit-geracao-000002",
+                        "manifest_hash": "b".repeat(64),
+                        "cas_ids": [cas_b],
+                        "updated_at_unix": 1_900_000_001_i64,
+                        "sequence": 2_i64,
+                        "deleted": false
+                    })
+                    .await
+                    .unwrap();
+                servico
+                    .referencias_meta
+                    .update_one(
+                        doc! { "_id": "eventos_v1", "active_generation": &geracao_anterior },
+                        doc! { "$set": { "active_generation": &nova_geracao } },
+                    )
+                    .await
+                    .unwrap();
             })
         };
 
         barreira.wait().await;
         for _ in 0..8 {
-            let referencias = servico.verificar_referencias_lote(
-                "conta-geracao",
-                &[cas_a.clone(), cas_b.clone()],
-            ).await.unwrap();
+            let referencias = servico
+                .verificar_referencias_lote("conta-geracao", &[cas_a.clone(), cas_b.clone()])
+                .await
+                .unwrap();
             assert_eq!(referencias.len(), 2);
             tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         }
         escritor.await.unwrap();
 
-        let referencias = servico.verificar_referencias_lote(
-            "conta-geracao",
-            &[cas_a.clone(), cas_b.clone()],
-        ).await.unwrap();
+        let referencias = servico
+            .verificar_referencias_lote("conta-geracao", &[cas_a.clone(), cas_b.clone()])
+            .await
+            .unwrap();
         assert_eq!(referencias.len(), 2);
         assert_ne!(geracao_anterior, nova_geracao);
         cliente.database(&banco_nome).drop().await.unwrap();
@@ -1389,7 +1404,8 @@ mod testes_integracao {
             "chunks": [{ "cas_id": cas }]
         });
         let manifest_hash = blake3::hash(&serializar_manifesto_canonico(&manifest).unwrap()).to_hex().to_string();
-        servico.commits
+        servico
+            .commits
             .insert_one(doc! {
                 "account_id": "conta-ordem",
                 "idempotency_key": "commit-antigo-00000001",
