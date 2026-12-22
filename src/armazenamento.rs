@@ -164,7 +164,8 @@ mod testes {
 
     fn pedido() -> PedidoCommitOmega {
         let manifest = json!({"file_id":"arquivo-1","chunks":[]});
-        let manifest_hash = blake3::hash(&serde_json::to_vec(&manifest).unwrap()).to_hex().to_string();
+        let manifest_hash =
+            blake3::hash(&serializar_manifesto_canonico(&manifest).unwrap()).to_hex().to_string();
         PedidoCommitOmega {
             account_id: "conta-teste".to_owned(),
             idempotency_key: "omega-commit-chave-0001".to_owned(),
