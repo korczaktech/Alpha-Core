@@ -17,6 +17,7 @@ pub struct ServicoArmazenamento {
     sequencias: Collection<Document>,
     locks: Collection<Document>,
     operacoes: Arc<tokio::sync::Mutex<()>>,
+    operacoes_escrita: Arc<tokio::sync::Mutex<()>>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -92,6 +93,7 @@ impl ServicoArmazenamento {
             sequencias,
             locks,
             operacoes: Arc::new(tokio::sync::Mutex::new(())),
+            operacoes_escrita: Arc::new(tokio::sync::Mutex::new(())),
         });
         servico.reconstruir_referencias().await?;
         Ok(servico)
@@ -151,6 +153,7 @@ impl ServicoArmazenamento {
     where
         F: std::future::Future<Output = Result<T, String>>,
     {
+        let _operacao_escrita = self.operacoes_escrita.lock().await;
         let owner = self.adquirir_bloqueio_distribuido().await?;
         let resultado = operacao.await;
         let liberacao = self.liberar_bloqueio_distribuido(&owner).await;
@@ -833,7 +836,6 @@ impl ServicoArmazenamento {
     }
 
     async fn remover_referencia_bloqueada(&self, account_id: &str, file_id: &str) -> Result<(), String> {
-        let _operacao = self.operacoes.lock().await;
         self.validar_checkpoint_eventos().await?;
         let generation_id = self.geracao_ativa().await?;
         if account_id.trim().is_empty() || account_id.len() > 256 || file_id.trim().is_empty() || file_id.len() > 128 {
@@ -968,7 +970,6 @@ impl ServicoArmazenamento {
     }
 
     async fn confirmar_bloqueado(&self, pedido: PedidoCommitOmega) -> Result<ResultadoCommitOmega, String> {
-        let _operacao = self.operacoes.lock().await;
         self.validar_checkpoint_eventos().await?;
         validar_pedido(&pedido)?;
         let filtro = doc! {
