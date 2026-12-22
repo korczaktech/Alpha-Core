@@ -505,6 +505,58 @@ mod testes_integracao {
             referenciados,
             vec!["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned()]
         );
+        let novo_manifest = json!({
+            "file_id": "arquivo-integracao",
+            "file_name": "integracao.bin",
+            "content_type": "application/octet-stream",
+            "size": 10,
+            "chunks": [{
+                "cas_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "offset": 0,
+                "length": 10
+            }]
+        });
+        let novo_pedido = PedidoCommitOmega {
+            account_id: "conta-integracao".to_owned(),
+            idempotency_key: "omega-integracao-chave-0002".to_owned(),
+            manifest_hash: blake3::hash(&serializar_manifesto_canonico(&novo_manifest).unwrap()).to_hex().to_string(),
+            manifest: novo_manifest,
+            created_at_unix: 1_800_000_001,
+        };
+        servico.confirmar(novo_pedido).await.unwrap();
+        let referencias_atuais = servico
+            .verificar_referencias_lote(
+                "conta-integracao",
+                &[
+                    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned(),
+                    "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".to_owned(),
+                ],
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            referencias_atuais,
+            vec!["bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".to_owned()]
+        );
+        servico.remover_referencia("conta-integracao", "arquivo-integracao").await.unwrap();
+        let removidas = servico
+            .verificar_referencias_lote(
+                "conta-integracao",
+                &["bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".to_owned()],
+            )
+            .await
+            .unwrap();
+        assert!(removidas.is_empty());
+        let servico_reaberto = ServicoArmazenamento::conectar(&cliente, &banco_nome).await.unwrap();
+        let apos_recuperacao = servico_reaberto
+            .verificar_referencias_lote(
+                "conta-integracao",
+                &["bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".to_owned()],
+            )
+            .await
+            .unwrap();
+        assert!(apos_recuperacao.is_empty());
+
         let outra_conta = servico
             .verificar_referencias_lote(
                 "conta-que-nao-existe",
