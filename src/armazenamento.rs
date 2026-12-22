@@ -1,4 +1,4 @@
-//! Persistencia idempotente e auditavel dos manifestos confirmados pelo Omega.
+//! Persistencia idempotente, auditavel e duravel dos manifestos confirmados pelo Omega.
 
 use std::sync::Arc;
 
