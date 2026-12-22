@@ -13,6 +13,7 @@ pub struct ServicoArmazenamento {
     commits: Collection<Document>,
     referencias: Collection<Document>,
     referencias_meta: Collection<Document>,
+    eventos: Collection<Document>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -38,6 +39,15 @@ impl ServicoArmazenamento {
         let commits = banco.collection::<Document>("commits_omega");
         let referencias = banco.collection::<Document>("omega_referencias");
         let referencias_meta = banco.collection::<Document>("omega_referencias_meta");
+        let eventos = banco.collection::<Document>("omega_referencias_eventos");
+        let indice_eventos = IndexModel::builder()
+            .keys(doc! { "account_id": 1, "file_id": 1, "updated_at_unix": 1, "idempotency_key": 1 })
+            .options(IndexOptions::builder().name("omega_eventos_ordem".to_owned()).build())
+            .build();
+        eventos
+            .create_index(indice_eventos)
+            .await
+            .map_err(|erro| format!("Falha ao preparar historico de referencias Omega: {erro}"))?;
         let indice = IndexModel::builder()
             .keys(doc! { "account_id": 1, "idempotency_key": 1 })
             .options(IndexOptions::builder().unique(true).name("omega_commit_idempotencia".to_owned()).build())
@@ -58,6 +68,7 @@ impl ServicoArmazenamento {
             commits,
             referencias,
             referencias_meta,
+            eventos,
         });
         servico.reconstruir_referencias().await?;
         Ok(servico)
@@ -66,63 +77,174 @@ impl ServicoArmazenamento {
     async fn reconstruir_referencias(&self) -> Result<(), String> {
         use futures_util::TryStreamExt;
 
-        if self
+        let migracao = self
             .referencias_meta
-            .find_one(doc! { "_id": "reconstrucao_v1" })
+            .find_one(doc! { "_id": "eventos_v1" })
             .await
-            .map_err(|_| "Falha ao consultar estado da migracao de referencias Omega".to_owned())?
-            .is_some()
-        {
-            return Ok(());
+            .map_err(|_| "Falha ao consultar migracao do historico Omega".to_owned())?;
+
+        if migracao.is_none() {
+            let mut referencias_legadas = self
+                .referencias
+                .find(doc! {})
+                .await
+                .map_err(|_| "Falha ao ler referencias legadas Omega".to_owned())?;
+            let mut snapshots = Vec::new();
+            while let Some(documento) = referencias_legadas
+                .try_next()
+                .await
+                .map_err(|_| "Falha ao percorrer referencias legadas Omega".to_owned())?
+            {
+                snapshots.push(documento);
+            }
+
+            let mut commits = self
+                .commits
+                .find(doc! {})
+                .await
+                .map_err(|_| "Falha ao ler commits para migracao Omega".to_owned())?;
+            while let Some(documento) = commits
+                .try_next()
+                .await
+                .map_err(|_| "Falha ao percorrer commits para migracao Omega".to_owned())?
+            {
+                let account_id = documento.get_str("account_id")
+                    .map_err(|_| "Commit Omega sem account_id".to_owned())?;
+                let idempotency_key = documento.get_str("idempotency_key")
+                    .map_err(|_| "Commit Omega sem idempotency_key".to_owned())?;
+                let manifest_hash = documento.get_str("manifest_hash")
+                    .map_err(|_| "Commit Omega sem manifest_hash".to_owned())?;
+                let manifest = documento.get_document("manifest")
+                    .map_err(|_| "Commit Omega sem manifesto".to_owned())?;
+                let timestamp = documento.get_i64("created_at_unix")
+                    .map_err(|_| "Commit Omega sem created_at_unix".to_owned())?;
+                let valor = serde_json::to_value(manifest)
+                    .map_err(|_| "Manifesto MongoDB invalido".to_owned())?;
+                self.registrar_evento_manifesto(
+                    account_id,
+                    idempotency_key,
+                    manifest_hash,
+                    &valor,
+                    u64::try_from(timestamp).map_err(|_| "Data de commit negativa".to_owned())?,
+                ).await?;
+            }
+
+            for documento in snapshots {
+                let account_id = documento.get_str("account_id")
+                    .map_err(|_| "Referencia legada sem account_id".to_owned())?;
+                let file_id = documento.get_str("file_id")
+                    .map_err(|_| "Referencia legada sem file_id".to_owned())?;
+                let idempotency_key = documento.get_str("idempotency_key")
+                    .map_err(|_| "Referencia legada sem idempotency_key".to_owned())?;
+                let timestamp = documento.get_i64("updated_at_unix")
+                    .map_err(|_| "Referencia legada sem versao".to_owned())?;
+                let cas_ids = documento.get_array("cas_ids")
+                    .map_err(|_| "Referencia legada sem CAS".to_owned())?;
+                let cas_ids = cas_ids.iter().map(|valor| {
+                    valor.as_str()
+                        .map(str::to_owned)
+                        .ok_or_else(|| "CAS invalido em referencia legada".to_owned())
+                }).collect::<Result<Vec<_>, _>>()?;
+                let deleted = documento.get_bool("deleted").unwrap_or(false);
+                let manifest_hash = documento.get_str("manifest_hash").unwrap_or("");
+                let event_id = format!(
+                    "legacy:{}:{}:{}:{}",
+                    account_id, file_id, timestamp, idempotency_key
+                );
+                self.registrar_evento_documento(doc! {
+                    "_id": event_id,
+                    "account_id": account_id,
+                    "file_id": file_id,
+                    "idempotency_key": idempotency_key,
+                    "manifest_hash": manifest_hash,
+                    "cas_ids": cas_ids,
+                    "updated_at_unix": timestamp,
+                    "deleted": deleted
+                }).await?;
+            }
+
+            self.referencias_meta
+                .insert_one(doc! { "_id": "eventos_v1", "schema_version": 1 })
+                .await
+                .map_err(|_| "Falha ao concluir migracao do historico Omega".to_owned())?;
         }
 
-        let mut cursor = self
-            .commits
+        self.referencias.delete_many(doc! {}).await
+            .map_err(|_| "Falha ao preparar reconstrucao das referencias Omega".to_owned())?;
+        let mut eventos = self.eventos
             .find(doc! {})
-            .sort(doc! { "created_at_unix": -1, "idempotency_key": -1 })
+            .sort(doc! { "updated_at_unix": 1, "idempotency_key": 1, "_id": 1 })
             .await
-            .map_err(|_| "Falha ao ler commits para reconstruir referencias Omega".to_owned())?;
-        while let Some(documento) = cursor
+            .map_err(|_| "Falha ao ler historico de referencias Omega".to_owned())?;
+        while let Some(evento) = eventos
             .try_next()
             .await
-            .map_err(|_| "Falha ao percorrer commits para reconstruir referencias Omega".to_owned())?
+            .map_err(|_| "Falha ao percorrer historico de referencias Omega".to_owned())?
         {
-            let account_id = documento.get_str("account_id").map_err(|_| "Commit Omega sem account_id".to_owned())?;
-            let idempotency_key = documento
-                .get_str("idempotency_key")
-                .map_err(|_| "Commit Omega sem idempotency_key".to_owned())?;
-            let manifest_hash = documento.get_str("manifest_hash").map_err(|_| "Commit Omega sem manifest_hash".to_owned())?;
-            let manifest = documento.get_document("manifest").map_err(|_| "Commit Omega sem manifesto".to_owned())?;
-            let created_at_unix = documento
-                .get_i64("created_at_unix")
-                .map_err(|_| "Commit Omega sem created_at_unix".to_owned())?;
-            self.atualizar_referencia(
-                account_id,
-                idempotency_key,
-                manifest_hash,
-                &serde_json::to_value(manifest).map_err(|_| "Manifesto MongoDB invalido".to_owned())?,
-                u64::try_from(created_at_unix).map_err(|_| "Data de commit negativa".to_owned())?,
-            )
-            .await?;
-        }
-        let completed_at_unix = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_err(|_| "Falha ao obter horario da migracao de referencias".to_owned())?
-            .as_secs();
-        match self
-            .referencias_meta
-            .insert_one(doc! {
-                "_id": "reconstrucao_v1",
-                "completed_at_unix": i64::try_from(completed_at_unix)
-                    .map_err(|_| "Horario da migracao invalido".to_owned())?
-            })
-            .await
-        {
-            Ok(_) => {}
-            Err(error) if error.to_string().contains("E11000") => {}
-            Err(_) => return Err("Falha ao registrar migracao de referencias Omega".to_owned()),
+            let account_id = evento.get_str("account_id")
+                .map_err(|_| "Evento Omega sem account_id".to_owned())?;
+            let file_id = evento.get_str("file_id")
+                .map_err(|_| "Evento Omega sem file_id".to_owned())?;
+            let filtro = doc! { "account_id": account_id, "file_id": file_id };
+            let atualizacao = doc! { "$set": {
+                "account_id": account_id,
+                "file_id": file_id,
+                "idempotency_key": evento.get_str("idempotency_key").unwrap_or(""),
+                "manifest_hash": evento.get_str("manifest_hash").unwrap_or(""),
+                "cas_ids": evento.get_array("cas_ids").cloned().unwrap_or_default(),
+                "updated_at_unix": evento.get_i64("updated_at_unix")
+                    .map_err(|_| "Evento Omega sem versao".to_owned())?,
+                "deleted": evento.get_bool("deleted").unwrap_or(false)
+            }};
+            self.referencias.update_one(filtro, atualizacao).upsert(true).await
+                .map_err(|_| "Falha ao materializar historico de referencias Omega".to_owned())?;
         }
         Ok(())
+    }
+
+    async fn registrar_evento_documento(&self, evento: Document) -> Result<(), String> {
+        match self.eventos.insert_one(evento).await {
+            Ok(_) => Ok(()),
+            Err(erro) if erro.to_string().contains("E11000") => Ok(()),
+            Err(_) => Err("Falha ao persistir evento duravel de referencia Omega".to_owned()),
+        }
+    }
+
+    async fn registrar_evento_manifesto(
+        &self,
+        account_id: &str,
+        idempotency_key: &str,
+        manifest_hash: &str,
+        manifest: &Value,
+        created_at_unix: u64,
+    ) -> Result<(), String> {
+        let file_id = manifest.get("file_id").and_then(Value::as_str)
+            .filter(|value| !value.trim().is_empty() && value.len() <= 128)
+            .ok_or_else(|| "entrada:file_id invalido para referencia logica".to_owned())?;
+        let chunks = manifest.get("chunks").and_then(Value::as_array)
+            .ok_or_else(|| "entrada:chunks invalido para referencia logica".to_owned())?;
+        let mut cas_ids = std::collections::BTreeSet::new();
+        for chunk in chunks {
+            let cas = chunk.get("cas_id").and_then(Value::as_str)
+                .ok_or_else(|| "entrada:cas_id ausente no manifesto".to_owned())?;
+            if cas.len() != 64 || !cas.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                return Err("entrada:cas_id invalido no manifesto".to_owned());
+            }
+            cas_ids.insert(cas.to_ascii_lowercase());
+        }
+        let timestamp = i64::try_from(created_at_unix)
+            .map_err(|_| "entrada:Data do commit excede o limite suportado".to_owned())?;
+        let event_id = format!("commit:{}:{}", account_id, idempotency_key);
+        self.registrar_evento_documento(doc! {
+            "_id": event_id,
+            "account_id": account_id,
+            "file_id": file_id,
+            "idempotency_key": idempotency_key,
+            "manifest_hash": manifest_hash,
+            "cas_ids": cas_ids.into_iter().collect::<Vec<_>>(),
+            "updated_at_unix": timestamp,
+            "deleted": false
+        }).await
     }
 
     async fn atualizar_referencia(
@@ -153,6 +275,9 @@ impl ServicoArmazenamento {
             }
             cas_ids.insert(cas.to_ascii_lowercase());
         }
+        self.registrar_evento_manifesto(
+            account_id, idempotency_key, manifest_hash, manifest, created_at_unix
+        ).await?;
         let timestamp = i64::try_from(created_at_unix).map_err(|_| "entrada:Data do commit excede o limite suportado".to_owned())?;
         let filtro = doc! {
             "account_id": account_id,
@@ -223,6 +348,17 @@ impl ServicoArmazenamento {
                 .max(0) as u64;
             let timestamp = agora.max(ultima_atualizacao.saturating_add(1));
             let tombstone_key = format!("delete-{}", uuid::Uuid::new_v4());
+            self.registrar_evento_documento(doc! {
+                "_id": format!("delete:{}:{}:{}", account_id, file_id, tombstone_key),
+                "account_id": account_id,
+                "file_id": file_id,
+                "idempotency_key": &tombstone_key,
+                "manifest_hash": "",
+                "cas_ids": [],
+                "updated_at_unix": i64::try_from(timestamp)
+                    .map_err(|_| "Horario invalido".to_owned())?,
+                "deleted": true
+            }).await?;
             let atualizacao = doc! {
                 "$set": {
                     "account_id": account_id,
