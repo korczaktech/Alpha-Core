@@ -87,15 +87,14 @@ impl ServicoArmazenamento {
             .await
             .map_err(|_| "Falha ao percorrer commits para reconstruir referencias Omega".to_owned())?
         {
-            let account_id = documento.get_str("account_id")
-                .map_err(|_| "Commit Omega sem account_id".to_owned())?;
-            let idempotency_key = documento.get_str("idempotency_key")
+            let account_id = documento.get_str("account_id").map_err(|_| "Commit Omega sem account_id".to_owned())?;
+            let idempotency_key = documento
+                .get_str("idempotency_key")
                 .map_err(|_| "Commit Omega sem idempotency_key".to_owned())?;
-            let manifest_hash = documento.get_str("manifest_hash")
-                .map_err(|_| "Commit Omega sem manifest_hash".to_owned())?;
-            let manifest = documento.get_document("manifest")
-                .map_err(|_| "Commit Omega sem manifesto".to_owned())?;
-            let created_at_unix = documento.get_i64("created_at_unix")
+            let manifest_hash = documento.get_str("manifest_hash").map_err(|_| "Commit Omega sem manifest_hash".to_owned())?;
+            let manifest = documento.get_document("manifest").map_err(|_| "Commit Omega sem manifesto".to_owned())?;
+            let created_at_unix = documento
+                .get_i64("created_at_unix")
                 .map_err(|_| "Commit Omega sem created_at_unix".to_owned())?;
             self.atualizar_referencia(
                 account_id,
@@ -103,17 +102,22 @@ impl ServicoArmazenamento {
                 manifest_hash,
                 &serde_json::to_value(manifest).map_err(|_| "Manifesto MongoDB invalido".to_owned())?,
                 u64::try_from(created_at_unix).map_err(|_| "Data de commit negativa".to_owned())?,
-            ).await?;
+            )
+            .await?;
         }
         let completed_at_unix = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_err(|_| "Falha ao obter horario da migracao de referencias".to_owned())?
             .as_secs();
-        match self.referencias_meta.insert_one(doc! {
-            "_id": "reconstrucao_v1",
-            "completed_at_unix": i64::try_from(completed_at_unix)
-                .map_err(|_| "Horario da migracao invalido".to_owned())?
-        }).await {
+        match self
+            .referencias_meta
+            .insert_one(doc! {
+                "_id": "reconstrucao_v1",
+                "completed_at_unix": i64::try_from(completed_at_unix)
+                    .map_err(|_| "Horario da migracao invalido".to_owned())?
+            })
+            .await
+        {
             Ok(_) => {}
             Err(error) if error.to_string().contains("E11000") => {}
             Err(_) => return Err("Falha ao registrar migracao de referencias Omega".to_owned()),
@@ -129,24 +133,27 @@ impl ServicoArmazenamento {
         manifest: &Value,
         created_at_unix: u64,
     ) -> Result<(), String> {
-        let file_id = manifest.get("file_id")
+        let file_id = manifest
+            .get("file_id")
             .and_then(Value::as_str)
             .filter(|value| !value.trim().is_empty() && value.len() <= 128)
             .ok_or_else(|| "entrada:file_id invalido para referencia logica".to_owned())?;
-        let chunks = manifest.get("chunks")
+        let chunks = manifest
+            .get("chunks")
             .and_then(Value::as_array)
             .ok_or_else(|| "entrada:chunks invalido para referencia logica".to_owned())?;
         let mut cas_ids = std::collections::BTreeSet::new();
         for chunk in chunks {
-            let cas = chunk.get("cas_id").and_then(Value::as_str)
+            let cas = chunk
+                .get("cas_id")
+                .and_then(Value::as_str)
                 .ok_or_else(|| "entrada:cas_id ausente no manifesto".to_owned())?;
             if cas.len() != 64 || !cas.bytes().all(|byte| byte.is_ascii_hexdigit()) {
                 return Err("entrada:cas_id invalido no manifesto".to_owned());
             }
             cas_ids.insert(cas.to_ascii_lowercase());
         }
-        let timestamp = i64::try_from(created_at_unix)
-            .map_err(|_| "entrada:Data do commit excede o limite suportado".to_owned())?;
+        let timestamp = i64::try_from(created_at_unix).map_err(|_| "entrada:Data do commit excede o limite suportado".to_owned())?;
         let filtro = doc! {
             "account_id": account_id,
             "file_id": file_id,
@@ -177,37 +184,39 @@ impl ServicoArmazenamento {
     }
 
     pub async fn remover_referencia(&self, account_id: &str, file_id: &str) -> Result<(), String> {
-        if account_id.trim().is_empty() || account_id.len() > 256
-            || file_id.trim().is_empty() || file_id.len() > 128
-        {
+        if account_id.trim().is_empty() || account_id.len() > 256 || file_id.trim().is_empty() || file_id.len() > 128 {
             return Err("entrada:account_id ou file_id invalido".to_owned());
         }
         let agora = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_err(|_| "Falha ao obter horario para tombstone".to_owned())?
             .as_secs();
-        let existente = self.referencias.find_one(doc! {
-            "account_id": account_id,
-            "file_id": file_id
-        }).await.map_err(|_| "Falha ao consultar referencia logica Omega".to_owned())?;
-        let ultima_atualizacao = existente
-            .and_then(|documento| documento.get_i64("updated_at_unix").ok())
-            .unwrap_or(0)
-            .max(0) as u64;
+        let existente = self
+            .referencias
+            .find_one(doc! {
+                "account_id": account_id,
+                "file_id": file_id
+            })
+            .await
+            .map_err(|_| "Falha ao consultar referencia logica Omega".to_owned())?;
+        let ultima_atualizacao = existente.and_then(|documento| documento.get_i64("updated_at_unix").ok()).unwrap_or(0).max(0) as u64;
         let timestamp = agora.max(ultima_atualizacao.saturating_add(1));
         let tombstone_key = format!("delete-{}", uuid::Uuid::new_v4());
-        self.referencias.update_one(
-            doc! { "account_id": account_id, "file_id": file_id },
-            doc! { "$set": {
-                "account_id": account_id,
-                "file_id": file_id,
-                "idempotency_key": tombstone_key,
-                "manifest_hash": "",
-                "cas_ids": [],
-                "updated_at_unix": i64::try_from(timestamp).map_err(|_| "Horario invalido".to_owned())?,
-                "deleted": true
-            }},
-        ).upsert(true).await
+        self.referencias
+            .update_one(
+                doc! { "account_id": account_id, "file_id": file_id },
+                doc! { "$set": {
+                    "account_id": account_id,
+                    "file_id": file_id,
+                    "idempotency_key": tombstone_key,
+                    "manifest_hash": "",
+                    "cas_ids": [],
+                    "updated_at_unix": i64::try_from(timestamp).map_err(|_| "Horario invalido".to_owned())?,
+                    "deleted": true
+                }},
+            )
+            .upsert(true)
+            .await
             .map_err(|_| "Falha ao remover referencia logica Omega".to_owned())?;
         Ok(())
     }
@@ -308,7 +317,7 @@ impl ServicoArmazenamento {
                     idempotency_key: pedido.idempotency_key,
                     manifest_hash: pedido.manifest_hash,
                 })
-            },
+            }
             Err(erro) if erro.to_string().contains("E11000") => {
                 let existente = self
                     .commits
@@ -585,7 +594,8 @@ mod testes_integracao {
             .await
             .unwrap();
         assert!(removidas.is_empty());
-        cliente.database(&banco_nome)
+        cliente
+            .database(&banco_nome)
             .collection::<mongodb::bson::Document>("omega_referencias_meta")
             .delete_one(mongodb::bson::doc! { "_id": "reconstrucao_v1" })
             .await
