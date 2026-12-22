@@ -19,7 +19,10 @@ use tracing_subscriber::EnvFilter;
 use crate::configuracao::Configuracao;
 use crate::eventos::{EventoRecebido, LimiteConsulta, NovaInscricao, NovoEvento, ResultadoOperacao, ResultadoPublicacao, ServicoEventos};
 use crate::gateway::{EstadoAplicacao, ler_cabecalho, validar_requisicao, versao_permitida};
-use crate::identidades::{EnvelopeSementePrivada, NovaChavePublica, PerfilFundador, ResumoIdentidadesGovernanca, RevogacaoChave, RevogacaoToken, ServicoIdentidades, validar_identificador};
+use crate::identidades::{
+    EnvelopeSementePrivada, NovaChavePublica, PerfilFundador, ResumoIdentidadesGovernanca, RevogacaoChave, RevogacaoToken, ServicoIdentidades,
+    validar_identificador,
+};
 use crate::modelos::{DadosToken, IdentidadeAutenticada, RespostaErro, RespostaGateway, RespostaSaude};
 use crate::seguranca::{PartesAssinatura, data_dentro_da_validade, montar_conteudo_assinado, validade_nonce};
 use crate::sincronizacao::{ConsultaDeltas, NovaInscricaoSincronizacao, NovoDelta, ResultadoConsultaDeltas, ResultadoPublicacaoDelta, ServicoSincronizacao};
@@ -285,9 +288,7 @@ async fn proteger_rotas_identidade(State(estado): State<EstadoAplicacao>, requis
     resposta
 }
 
-async fn consultar_perfil_fundador(
-    State(estado): State<EstadoAplicacao>,
-) -> Result<Json<PerfilFundador>, (StatusCode, Json<RespostaErro>)> {
+async fn consultar_perfil_fundador(State(estado): State<EstadoAplicacao>) -> Result<Json<PerfilFundador>, (StatusCode, Json<RespostaErro>)> {
     let aplicativo = estado.configuracao.aplicativo_administrativo.clone();
     let versao = estado
         .configuracao
@@ -295,13 +296,25 @@ async fn consultar_perfil_fundador(
         .get(&aplicativo)
         .and_then(|versoes| versoes.first())
         .cloned()
-        .ok_or_else(|| resposta_evento(StatusCode::SERVICE_UNAVAILABLE, "aplicativo_sem_versao", "O aplicativo administrativo nao possui versao cadastrada"))?;
+        .ok_or_else(|| {
+            resposta_evento(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "aplicativo_sem_versao",
+                "O aplicativo administrativo nao possui versao cadastrada",
+            )
+        })?;
     let servico = obter_identidades(&estado)?;
     let perfil = servico
         .consultar_perfil_fundador(&estado.configuracao.url_api_publica, &aplicativo, &versao)
         .await
         .map_err(erro_identidade)?
-        .ok_or_else(|| resposta_evento(StatusCode::NOT_FOUND, "perfil_fundador_nao_encontrado", "Nao existe uma chave ativa vinculada a um fundador"))?;
+        .ok_or_else(|| {
+            resposta_evento(
+                StatusCode::NOT_FOUND,
+                "perfil_fundador_nao_encontrado",
+                "Nao existe uma chave ativa vinculada a um fundador",
+            )
+        })?;
     Ok(Json(perfil))
 }
 
