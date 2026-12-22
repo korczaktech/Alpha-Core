@@ -226,13 +226,13 @@ impl ServicoArmazenamento {
         use std::collections::BTreeSet;
 
         if account_id.trim().is_empty() || account_id.len() > 256 {
-            return Err("account_id invalido".to_owned());
+            return Err("entrada:account_id invalido".to_owned());
         }
         if cas_ids.is_empty() || cas_ids.len() > 256 {
-            return Err("o lote deve conter de 1 a 256 identificadores CAS".to_owned());
+            return Err("entrada:o lote deve conter de 1 a 256 identificadores CAS".to_owned());
         }
         if cas_ids.iter().any(|cas| cas.len() != 64 || !cas.bytes().all(|byte| byte.is_ascii_hexdigit())) {
-            return Err("identificador CAS invalido".to_owned());
+            return Err("entrada:identificador CAS invalido".to_owned());
         }
         let valores = cas_ids.iter().map(|cas| cas.to_ascii_lowercase()).collect::<Vec<_>>();
         let filtro = doc! {
