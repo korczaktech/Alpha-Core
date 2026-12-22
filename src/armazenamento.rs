@@ -234,6 +234,31 @@ impl ServicoArmazenamento {
             .map_err(|_| "Falha ao consultar estado da reordenacao Omega".to_owned())?
             .and_then(|documento| documento.get_bool("reordering").ok())
             .unwrap_or(false);
+        let checkpoint_anterior = self
+            .referencias_meta
+            .find_one(doc! { "_id": "eventos_v1" })
+            .await
+            .map_err(|_| "Falha ao consultar checkpoint antes da reconciliacao Omega".to_owned())?
+            .ok_or_else(|| "Checkpoint do historico Omega ausente antes da reconciliacao".to_owned())?;
+        let (quantidade_anterior, ultima_anterior, hash_anterior) =
+            self.calcular_checkpoint_eventos().await?;
+        let quantidade_esperada = checkpoint_anterior.get_i64("event_count").ok();
+        let ultima_esperada = checkpoint_anterior.get_i64("last_sequence").ok();
+        let hash_esperado = checkpoint_anterior.get_str("rolling_hash").ok().map(str::to_owned);
+        let quantidade_defasada = quantidade_esperada
+            .is_some_and(|esperada| esperada > quantidade_anterior);
+        if let Some(hash) = hash_esperado.as_deref() {
+            let checkpoint_confere = quantidade_esperada == Some(quantidade_anterior)
+                && ultima_esperada == Some(ultima_anterior)
+                && hash == hash_anterior;
+            if !checkpoint_confere
+                && !quantidade_defasada
+                && !reordenacao_pendente
+                && !sequencias_temporarias
+            {
+                return Err("Historico Omega adulterado ou inconsistente antes da reconciliacao; GC bloqueado".to_owned());
+            }
+        }
         let mut commits_pendentes = self.commits.find(doc! {}).await.map_err(|_| "Falha ao reconciliar commits Omega".to_owned())?;
         let mut houve_reconciliacao = sequencias_temporarias || reordenacao_pendente;
         while let Some(documento) = commits_pendentes
@@ -273,6 +298,16 @@ impl ServicoArmazenamento {
         self.garantir_sequencias_eventos().await?;
         if houve_reconciliacao {
             self.reordenar_eventos_por_tempo().await?;
+            if quantidade_defasada {
+                let (quantidade_recuperada, ultima_recuperada, hash_recuperado) =
+                    self.calcular_checkpoint_eventos().await?;
+                if quantidade_esperada != Some(quantidade_recuperada)
+                    || ultima_esperada != Some(ultima_recuperada)
+                    || hash_esperado.as_deref() != Some(hash_recuperado.as_str())
+                {
+                    return Err("Reconstrucao historica Omega nao corresponde ao checkpoint anterior; GC bloqueado".to_owned());
+                }
+            }
         }
         self.validar_checkpoint_eventos().await?;
         self.referencias
