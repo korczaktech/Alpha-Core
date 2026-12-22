@@ -1359,9 +1359,7 @@ mod testes_integracao {
                 "file_id": format!("arquivo-geracao-{indice:02}"),
                 "chunks": [{ "cas_id": cas }]
             });
-            let manifest_hash = blake3::hash(&serializar_manifesto_canonico(&manifest).unwrap())
-                .to_hex()
-                .to_string();
+            let manifest_hash = blake3::hash(&serializar_manifesto_canonico(&manifest).unwrap()).to_hex().to_string();
             servico
                 .confirmar(PedidoCommitOmega {
                     account_id: "conta-geracao".to_owned(),
@@ -1375,12 +1373,7 @@ mod testes_integracao {
             cas_ids.push(cas);
         }
 
-        let metadata = servico
-            .referencias_meta
-            .find_one(doc! { "_id": "eventos_v1" })
-            .await
-            .unwrap()
-            .unwrap();
+        let metadata = servico.referencias_meta.find_one(doc! { "_id": "eventos_v1" }).await.unwrap().unwrap();
         let geracao_anterior = metadata.get_str("active_generation").unwrap().to_owned();
         let barreira = Arc::new(Barrier::new(2));
         let reconstrucao = {
@@ -1394,26 +1387,15 @@ mod testes_integracao {
 
         barreira.wait().await;
         for _ in 0..30 {
-            let referencias = servico
-                .verificar_referencias_lote("conta-geracao", &cas_ids)
-                .await
-                .unwrap();
+            let referencias = servico.verificar_referencias_lote("conta-geracao", &cas_ids).await.unwrap();
             assert_eq!(referencias.len(), cas_ids.len());
             tokio::time::sleep(std::time::Duration::from_millis(2)).await;
         }
         reconstrucao.await.unwrap();
 
-        let referencias = servico
-            .verificar_referencias_lote("conta-geracao", &cas_ids)
-            .await
-            .unwrap();
+        let referencias = servico.verificar_referencias_lote("conta-geracao", &cas_ids).await.unwrap();
         assert_eq!(referencias.len(), cas_ids.len());
-        let metadata_final = servico
-            .referencias_meta
-            .find_one(doc! { "_id": "eventos_v1" })
-            .await
-            .unwrap()
-            .unwrap();
+        let metadata_final = servico.referencias_meta.find_one(doc! { "_id": "eventos_v1" }).await.unwrap().unwrap();
         assert_ne!(geracao_anterior, metadata_final.get_str("active_generation").unwrap());
         cliente.database(&banco_nome).drop().await.unwrap();
     }
