@@ -52,6 +52,10 @@ function connect(){
  const recoveryForm=$("#recovery-form");
  const preencherPerfil=perfil=>{
   if(!perfil)return;
+  if(perfil.url_api_publica){
+   authForm.elements.namedItem("api").value=perfil.url_api_publica;
+   base=perfil.url_api_publica.replace(/\/$/,"");
+  }
   authForm.elements.namedItem("app").value=perfil.aplicativo;
   authForm.elements.namedItem("version").value=perfil.versao_aplicativo;
   authForm.elements.namedItem("keyId").value=perfil.identificador_chave;
