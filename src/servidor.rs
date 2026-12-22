@@ -870,12 +870,7 @@ async fn registrar_semente_fundador(
     confirmar_fundador_no_mongodb(&estado, &identidade).await?;
     let servico = obter_identidades(&estado)?;
     let concluido = servico
-        .registrar_semente_fundador(
-            &identidade.aplicativo,
-            &identidade.identificador_chave,
-            &identidade.sujeito,
-            &envelope,
-        )
+        .registrar_semente_fundador(&identidade.aplicativo, &identidade.identificador_chave, &identidade.sujeito, &envelope)
         .await
         .map_err(erro_identidade)?;
     if !concluido {
