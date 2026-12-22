@@ -366,7 +366,7 @@ impl ServicoArmazenamento {
         let mut eventos = self
             .eventos
             .find(doc! {})
-            .sort(doc! { "updated_at_unix": 1, "_id": 1 })
+            .sort(doc! { "updated_at_unix": 1, "sequence": 1, "_id": 1 })
             .await
             .map_err(|_| "Falha ao ler historico de referencias Omega".to_owned())?;
         while let Some(evento) = eventos
@@ -576,7 +576,7 @@ impl ServicoArmazenamento {
                 doc! {
                     "$set": {
                         "reordering": false,
-                        "logical_order": "updated_at_unix",
+                        "logical_order": "updated_at_unix,sequence,_id",
                         "logical_order_event_count": i64::try_from(quantidade)
                             .map_err(|_| "Historico Omega excedeu o limite de contagem".to_owned())?
                     }
