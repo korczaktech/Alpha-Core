@@ -137,7 +137,8 @@ fn resultado_existente(pedido: &PedidoCommitOmega, existente: &Document) -> Resu
 
 #[cfg(test)]
 mod testes {
-    use super::{PedidoCommitOmega, validar_pedido};
+    use super::{PedidoCommitOmega, resultado_existente, validar_pedido};
+    use mongodb::bson::doc;
     use serde_json::json;
 
     fn pedido() -> PedidoCommitOmega {
@@ -183,6 +184,22 @@ mod testes {
         let mut valor = pedido();
         valor.manifest = json!([]);
         assert!(validar_pedido(&valor).is_err());
+    }
+
+    #[test]
+    fn confirma_repeticao_com_mesmo_hash() {
+        let valor = pedido();
+        let existente = doc! { "manifest_hash": &valor.manifest_hash };
+        let resultado = resultado_existente(&valor, &existente).unwrap();
+        assert!(resultado.confirmado);
+        assert!(resultado.repetido);
+    }
+
+    #[test]
+    fn rejeita_reutilizacao_de_chave_com_hash_diferente() {
+        let valor = pedido();
+        let existente = doc! { "manifest_hash": "b".repeat(64) };
+        assert!(resultado_existente(&valor, &existente).is_err());
     }
 
     #[test]
