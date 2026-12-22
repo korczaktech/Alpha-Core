@@ -1462,6 +1462,7 @@ mod testes {
             sujeito: "conta-comum".to_owned(),
             aplicativo: "alpha-admin".to_owned(),
             versao: "1.0.0".to_owned(),
+            identificador_chave: "chave-teste".to_owned(),
             permissoes: vec!["telemetria:ler".to_owned()],
             plano: None,
         };
@@ -1471,6 +1472,7 @@ mod testes {
             sujeito: "fundador-teste".to_owned(),
             aplicativo: "alpha-admin".to_owned(),
             versao: "1.0.0".to_owned(),
+            identificador_chave: "chave-teste".to_owned(),
             permissoes: vec!["gateway:acessar".to_owned()],
             plano: None,
         };
@@ -1480,6 +1482,7 @@ mod testes {
             sujeito: "fundador-teste".to_owned(),
             aplicativo: "acta".to_owned(),
             versao: "1.0.0".to_owned(),
+            identificador_chave: "chave-teste".to_owned(),
             permissoes: vec!["telemetria:ler".to_owned()],
             plano: None,
         };
@@ -1494,6 +1497,7 @@ mod testes {
             sujeito: "fundador-teste".to_owned(),
             aplicativo: "alpha-admin".to_owned(),
             versao: "1.0.0".to_owned(),
+            identificador_chave: "chave-teste".to_owned(),
             permissoes: vec!["identidade:gerenciar".to_owned()],
             plano: None,
         };
