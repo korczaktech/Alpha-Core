@@ -176,8 +176,7 @@ impl ServicoArmazenamento {
             let account_id = evento.get_str("account_id").map_err(|_| "Evento Omega sem account_id".to_owned())?;
             let file_id = evento.get_str("file_id").map_err(|_| "Evento Omega sem file_id".to_owned())?;
             let idempotency_key = evento.get_str("idempotency_key").unwrap_or("");
-            let timestamp = evento.get_i64("updated_at_unix")
-                .map_err(|_| "Evento Omega sem versao".to_owned())?;
+            let timestamp = evento.get_i64("updated_at_unix").map_err(|_| "Evento Omega sem versao".to_owned())?;
             let filtro = doc! {
                 "account_id": account_id,
                 "file_id": file_id,
