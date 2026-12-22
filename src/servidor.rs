@@ -825,7 +825,9 @@ async fn emitir_token_servico_omega(
             "A versao Vault informada nao esta autorizada no Alpha Core",
         ));
     }
-    if !estado.configuracao.chaves_aplicativos
+    if !estado
+        .configuracao
+        .chaves_aplicativos
         .get(aplicativo)
         .is_some_and(|chaves| chaves.contains_key(chave))
     {
@@ -857,11 +859,13 @@ async fn emitir_token_servico_omega(
         &dados,
         &EncodingKey::from_secret(&estado.configuracao.segredo_token),
     )
-    .map_err(|_| resposta_evento(
-        StatusCode::INTERNAL_SERVER_ERROR,
-        "falha_emissao_token",
-        "Nao foi possivel emitir o token de servico Omega",
-    ))?;
+    .map_err(|_| {
+        resposta_evento(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "falha_emissao_token",
+            "Nao foi possivel emitir o token de servico Omega",
+        )
+    })?;
 
     Ok(Json(RespostaTokenServicoOmega {
         token,
