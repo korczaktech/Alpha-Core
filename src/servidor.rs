@@ -127,6 +127,7 @@ fn construir_aplicacao_com_servicos(
         .route("/api/v1/sincronizacao/inscricoes", post(inscrever_sincronizacao))
         .route("/api/v1/sincronizacao/deltas", post(publicar_delta))
         .route("/api/v1/armazenamento/commits", post(registrar_commit_omega))
+        .route("/api/v1/armazenamento/gc/verify-orphans", post(verificar_orfaos_omega))
         .route("/api/v1/privado/armazenamento/servico/token", post(emitir_token_servico_omega))
         .route("/api/v1/sincronizacao/consultar", post(consultar_deltas))
         .route("/api/v1/telemetria/heartbeat", post(registrar_heartbeat))
@@ -952,7 +953,12 @@ async fn emitir_token_servico_omega(
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |valor| valor.as_secs());
     let expira_em = agora.saturating_add(30 * 24 * 60 * 60);
-    let permissoes = vec!["gateway:acessar".to_owned(), "omega:commit:all".to_owned(), "omega:auth:validate".to_owned()];
+    let permissoes = vec![
+        "gateway:acessar".to_owned(),
+        "omega:commit:all".to_owned(),
+        "omega:auth:validate".to_owned(),
+        "omega:gc:verify".to_owned(),
+    ];
     let identificador_token = uuid::Uuid::new_v4().to_string();
     let dados = DadosToken {
         sujeito: "omega-service".to_owned(),
@@ -985,6 +991,49 @@ async fn emitir_token_servico_omega(
         identificador_chave: chave.to_owned(),
         identificador_token,
         permissoes,
+    }))
+}
+
+#[derive(Debug, Deserialize)]
+struct PedidoVerificacaoOrfaosOmega {
+    account_id: String,
+    cas_ids: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct RespostaVerificacaoOrfaosOmega {
+    account_id: String,
+    referenced_cas_ids: Vec<String>,
+}
+
+async fn verificar_orfaos_omega(
+    State(estado): State<EstadoAplicacao>,
+    Extension(identidade): Extension<IdentidadeAutenticada>,
+    Json(pedido): Json<PedidoVerificacaoOrfaosOmega>,
+) -> Result<Json<RespostaVerificacaoOrfaosOmega>, (StatusCode, Json<RespostaErro>)> {
+    if identidade.aplicativo != "vault"
+        || !identidade.permissoes.iter().any(|permissao| {
+            permissao == "omega:gc:verify" || permissao == "admin:*"
+        })
+    {
+        return Err(resposta_evento(
+            StatusCode::FORBIDDEN,
+            "permissao_insuficiente",
+            "A identidade nao pode verificar referencias para o GC do Omega",
+        ));
+    }
+    let servico = obter_armazenamento(&estado)?;
+    let referenciados = servico
+        .verificar_referencias_lote(&pedido.account_id, &pedido.cas_ids)
+        .await
+        .map_err(|_| resposta_evento(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "verificacao_gc_indisponivel",
+            "Nao foi possivel consultar as referencias logicas no MongoDB",
+        ))?;
+    Ok(Json(RespostaVerificacaoOrfaosOmega {
+        account_id: pedido.account_id,
+        referenced_cas_ids: referenciados,
     }))
 }
 
