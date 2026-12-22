@@ -142,11 +142,15 @@ mod testes {
     use serde_json::json;
 
     fn pedido() -> PedidoCommitOmega {
+        let manifest = json!({"file_id":"arquivo-1","chunks":[]});
+        let manifest_hash = blake3::hash(&serde_json::to_vec(&manifest).unwrap())
+            .to_hex()
+            .to_string();
         PedidoCommitOmega {
             account_id: "conta-teste".to_owned(),
             idempotency_key: "omega-commit-chave-0001".to_owned(),
-            manifest_hash: "a".repeat(64),
-            manifest: json!({"file_id":"arquivo-1","chunks":[]}),
+            manifest_hash,
+            manifest,
             created_at_unix: 1_800_000_000,
         }
     }
