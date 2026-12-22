@@ -1311,7 +1311,10 @@ mod testes_integracao {
                 .await
                 .unwrap();
             assert!(
-                servico.verificar_referencias_lote("conta-checkpoint-degradado", std::slice::from_ref(&cas)).await.is_err(),
+                servico
+                    .verificar_referencias_lote("conta-checkpoint-degradado", std::slice::from_ref(&cas))
+                    .await
+                    .is_err(),
                 "GC deve ser bloqueado quando {campo} estiver ausente"
             );
             servico
@@ -1323,18 +1326,16 @@ mod testes_integracao {
 
         servico
             .referencias_meta
-            .update_one(
-                doc! { "_id": "eventos_v1" },
-                doc! { "$set": { "active_generation": "geracao-inexistente" } },
-            )
+            .update_one(doc! { "_id": "eventos_v1" }, doc! { "$set": { "active_generation": "geracao-inexistente" } })
             .await
             .unwrap();
-        assert!(servico.verificar_referencias_lote("conta-checkpoint-degradado", std::slice::from_ref(&cas)).await.is_err());
-        servico
-            .referencias_meta
-            .replace_one(doc! { "_id": "eventos_v1" }, original)
-            .await
-            .unwrap();
+        assert!(
+            servico
+                .verificar_referencias_lote("conta-checkpoint-degradado", std::slice::from_ref(&cas))
+                .await
+                .is_err()
+        );
+        servico.referencias_meta.replace_one(doc! { "_id": "eventos_v1" }, original).await.unwrap();
 
         cliente.database(&banco_nome).drop().await.unwrap();
     }
