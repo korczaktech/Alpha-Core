@@ -481,11 +481,9 @@ impl ServicoIdentidades {
         } else {
             nova.sujeito.clone()
         };
-        let envelope = nova
-            .envelope_semente_privada
-            .as_ref()
-            .ok_or_else(|| "entrada:A semente privada cifrada precisa ser cadastrada junto com a chave publica".to_owned())?;
-        validar_envelope_semente_privada(envelope)?;
+        if let Some(envelope) = nova.envelope_semente_privada.as_ref() {
+            validar_envelope_semente_privada(envelope)?;
+        }
         let bytes = STANDARD
             .decode(&nova.chave_publica)
             .map_err(|_| "entrada:A chave publica precisa estar em Base64".to_owned())?;
@@ -637,6 +635,11 @@ impl ServicoIdentidades {
         }
         validar_identificador(&nova.aplicativo, "aplicativo")?;
         validar_identificador(&nova.identificador, "identificador")?;
+        let envelope = nova
+            .envelope_semente_privada
+            .as_ref()
+            .ok_or_else(|| "entrada:A semente privada cifrada precisa ser cadastrada junto com a chave publica".to_owned())?;
+        validar_envelope_semente_privada(envelope)?;
         let bytes = STANDARD
             .decode(&nova.chave_publica)
             .map_err(|_| "entrada:A chave publica precisa estar em Base64".to_owned())?;
