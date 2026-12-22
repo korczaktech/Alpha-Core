@@ -481,6 +481,11 @@ impl ServicoIdentidades {
         } else {
             nova.sujeito.clone()
         };
+        let envelope = nova
+            .envelope_semente_privada
+            .as_ref()
+            .ok_or_else(|| "entrada:A semente privada cifrada precisa ser cadastrada junto com a chave publica".to_owned())?;
+        validar_envelope_semente_privada(envelope)?;
         let bytes = STANDARD
             .decode(&nova.chave_publica)
             .map_err(|_| "entrada:A chave publica precisa estar em Base64".to_owned())?;
@@ -565,10 +570,10 @@ impl ServicoIdentidades {
         let Some(chave) = chave else {
             return Ok(None);
         };
-        let Some(sujeito) = chave.sujeito.as_deref() else {
+        let Some(sujeito) = chave.sujeito.clone() else {
             return Ok(None);
         };
-        if !self.fundador_autorizado(sujeito, aplicativo).await? {
+        if !self.fundador_autorizado(&sujeito, aplicativo).await? {
             return Ok(None);
         }
         let envelope = match (
@@ -587,7 +592,7 @@ impl ServicoIdentidades {
             aplicativo: chave.aplicativo,
             versao_aplicativo: versao.to_owned(),
             identificador_chave: chave.identificador,
-            sujeito_fundador: sujeito.to_owned(),
+            sujeito_fundador: sujeito,
             chave_publica: chave.chave_publica,
             semente_privada_cifrada: envelope,
         }))
@@ -886,6 +891,25 @@ pub fn validar_identificador(valor: &str, campo: &str) -> Result<(), String> {
 pub fn identificador_chave(publica: &[u8]) -> String {
     let resumo = Sha256::digest(publica);
     hex::encode(&resumo[..8])
+}
+
+fn validar_envelope_semente_privada(envelope: &EnvelopeSementePrivada) -> Result<(), String> {
+    if envelope.algoritmo != "PBKDF2-SHA-256/AES-256-GCM" || envelope.iteracoes != 600_000 {
+        return Err("entrada:Algoritmo ou parametros de cifragem da semente privada nao autorizados".to_owned());
+    }
+    let salt = STANDARD
+        .decode(&envelope.salt_base64)
+        .map_err(|_| "entrada:Salt da semente privada possui Base64 invalido".to_owned())?;
+    let nonce = STANDARD
+        .decode(&envelope.nonce_base64)
+        .map_err(|_| "entrada:Nonce da semente privada possui Base64 invalido".to_owned())?;
+    let cifrado = STANDARD
+        .decode(&envelope.cifrado_base64)
+        .map_err(|_| "entrada:Semente privada cifrada possui Base64 invalido".to_owned())?;
+    if salt.len() != 16 || nonce.len() != 12 || cifrado.len() != 48 {
+        return Err("entrada:Envelope cifrado da semente privada possui tamanho invalido".to_owned());
+    }
+    Ok(())
 }
 
 #[cfg(test)]
