@@ -384,7 +384,7 @@ impl ServicoArmazenamento {
                     .await
                     .map_err(|_| "Falha ao recuperar evento Omega concorrente".to_owned())?
                     .ok_or_else(|| "Evento Omega concorrente nao foi encontrado".to_owned())?;
-                existente.get_i64("sequence").map_err(|_| "Evento Omega concorrente sem sequencia".to_owned())?
+                Ok(existente.get_i64("sequence").map_err(|_| "Evento Omega concorrente sem sequencia".to_owned())?)
             }
             Err(_) => Err("Falha ao persistir evento duravel de referencia Omega".to_owned()),
         }
@@ -503,9 +503,6 @@ impl ServicoArmazenamento {
                 .map_err(|_| "Falha ao consultar referencia logica Omega".to_owned())?;
 
             let filtro = if let Some(documento) = &existente {
-                let versao = documento
-                    .get_i64("updated_at_unix")
-                    .map_err(|_| "Referencia logica sem versao consistente".to_owned())?;
                 let sequence = documento
                     .get_i64("sequence")
                     .map_err(|_| "Referencia logica sem sequencia consistente".to_owned())?;
