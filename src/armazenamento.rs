@@ -35,12 +35,7 @@ impl ServicoArmazenamento {
         let commits = cliente.database(banco_nome).collection::<Document>("commits_omega");
         let indice = IndexModel::builder()
             .keys(doc! { "account_id": 1, "idempotency_key": 1 })
-            .options(
-                IndexOptions::builder()
-                    .unique(true)
-                    .name("omega_commit_idempotencia".to_owned())
-                    .build(),
-            )
+            .options(IndexOptions::builder().unique(true).name("omega_commit_idempotencia".to_owned()).build())
             .build();
         commits
             .create_index(indice)
@@ -64,10 +59,8 @@ impl ServicoArmazenamento {
             return resultado_existente(&pedido, &existente);
         }
 
-        let manifest = mongodb::bson::to_bson(&pedido.manifest)
-            .map_err(|_| "entrada:Manifesto nao pode ser convertido para BSON".to_owned())?;
-        let criado_em = i64::try_from(pedido.created_at_unix)
-            .map_err(|_| "entrada:Data do commit excede o limite suportado".to_owned())?;
+        let manifest = mongodb::bson::to_bson(&pedido.manifest).map_err(|_| "entrada:Manifesto nao pode ser convertido para BSON".to_owned())?;
+        let criado_em = i64::try_from(pedido.created_at_unix).map_err(|_| "entrada:Data do commit excede o limite suportado".to_owned())?;
         let documento = doc! {
             "account_id": &pedido.account_id,
             "idempotency_key": &pedido.idempotency_key,
@@ -103,33 +96,27 @@ fn validar_pedido(pedido: &PedidoCommitOmega) -> Result<(), String> {
         return Err("entrada:account_id invalido".to_owned());
     }
     if !(16..=128).contains(&pedido.idempotency_key.len())
-        || !pedido.idempotency_key.bytes().all(|byte| {
-            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')
-        })
+        || !pedido
+            .idempotency_key
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
     {
         return Err("entrada:idempotency_key invalida".to_owned());
     }
-    if pedido.manifest_hash.len() != 64
-        || !pedido.manifest_hash.bytes().all(|byte| byte.is_ascii_hexdigit())
-    {
+    if pedido.manifest_hash.len() != 64 || !pedido.manifest_hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err("entrada:manifest_hash invalido".to_owned());
     }
     if !pedido.manifest.is_object() {
         return Err("entrada:manifest precisa ser um objeto JSON".to_owned());
     }
-    let tamanho = serde_json::to_vec(&pedido.manifest)
-        .map_err(|_| "entrada:manifest invalido".to_owned())?
-        .len();
+    let tamanho = serde_json::to_vec(&pedido.manifest).map_err(|_| "entrada:manifest invalido".to_owned())?.len();
     if tamanho > 4 * 1024 * 1024 {
         return Err("entrada:manifest excede 4 MiB".to_owned());
     }
     Ok(())
 }
 
-fn resultado_existente(
-    pedido: &PedidoCommitOmega,
-    existente: &Document,
-) -> Result<ResultadoCommitOmega, String> {
+fn resultado_existente(pedido: &PedidoCommitOmega, existente: &Document) -> Result<ResultadoCommitOmega, String> {
     let hash = existente
         .get_str("manifest_hash")
         .map_err(|_| "Registro de commit Omega inconsistente".to_owned())?;
