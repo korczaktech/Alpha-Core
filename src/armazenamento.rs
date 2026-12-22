@@ -1012,7 +1012,6 @@ mod testes_integracao {
     #[tokio::test]
     #[ignore = "Executado pela CI com MongoDB descartavel"]
     async fn rolling_hash_detecta_adulteracao_e_bloqueia_gc() {
-        use super::PedidoCommitOmega;
         use mongodb::bson::doc;
 
         let uri = std::env::var("MONGODB_URI_TESTE").unwrap();
