@@ -1865,6 +1865,312 @@ mod testes {
         assert!("https://korczaktech.com.br".parse::<HeaderValue>().is_ok());
     }
 
+    fn requisicao_http_omega(
+        endereco: SocketAddr,
+        metodo: &str,
+        caminho: &str,
+        corpo: &[u8],
+        tipo_conteudo: &str,
+        token: &str,
+        chave_id: &str,
+        chave: &SigningKey,
+        chave_idempotencia: Option<&str>,
+    ) -> Result<(u16, Vec<u8>), String> {
+        use std::io::{Read, Write};
+        use std::net::TcpStream;
+        use sha2::{Digest, Sha256};
+
+        let data = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|erro| erro.to_string())?
+            .as_secs()
+            .to_string();
+        let nonce = uuid::Uuid::new_v4().to_string();
+        let hash_corpo = hex::encode(Sha256::digest(corpo));
+        let hash_token = hex::encode(Sha256::digest(token.as_bytes()));
+        let canonico = if let Some(idempotency_key) = chave_idempotencia {
+            format!(
+                "ALPHA-CORE-REQUEST-V2\n{metodo}\n{caminho}\nvault\n1.0.0\n{chave_id}\n{data}\n{nonce}\n{idempotency_key}\n{hash_token}\n{hash_corpo}"
+            )
+        } else {
+            format!(
+                "ALPHA-CORE-REQUEST-V1\n{metodo}\n{caminho}\nvault\n1.0.0\n{chave_id}\n{data}\n{nonce}\n{hash_token}\n{hash_corpo}"
+            )
+        };
+        let assinatura = STANDARD.encode(chave.sign(canonico.as_bytes()).to_bytes());
+        let versao_assinatura = if chave_idempotencia.is_some() { "2" } else { "1" };
+        let mut requisicao = format!(
+            "{metodo} {caminho} HTTP/1.1\r\nHost: {endereco}\r\nConnection: close\r\nAuthorization: Bearer {token}\r\nx-aplicativo: vault\r\nx-versao-aplicativo: 1.0.0\r\nx-chave-id: {chave_id}\r\nx-data-assinatura: {data}\r\nx-nonce: {nonce}\r\nx-versao-assinatura: {versao_assinatura}\r\nx-assinatura: {assinatura}\r\ncontent-type: {tipo_conteudo}\r\ncontent-length: {}\r\n",
+            corpo.len()
+        );
+        if let Some(idempotency_key) = chave_idempotencia {
+            requisicao.push_str(&format!("idempotency-key: {idempotency_key}\r\n"));
+        }
+        requisicao.push_str("\r\n");
+
+        let mut stream = TcpStream::connect_timeout(&endereco, Duration::from_secs(5))
+            .map_err(|erro| erro.to_string())?;
+        stream
+            .set_read_timeout(Some(Duration::from_secs(20)))
+            .map_err(|erro| erro.to_string())?;
+        stream
+            .write_all(requisicao.as_bytes())
+            .and_then(|_| stream.write_all(corpo))
+            .map_err(|erro| erro.to_string())?;
+        let mut resposta = Vec::new();
+        stream
+            .read_to_end(&mut resposta)
+            .map_err(|erro| erro.to_string())?;
+        let separador = resposta
+            .windows(4)
+            .position(|janela| janela == b"\r\n\r\n")
+            .ok_or_else(|| "Resposta HTTP sem separador de cabecalho".to_owned())?;
+        let cabecalho = String::from_utf8_lossy(&resposta[..separador]);
+        let status = cabecalho
+            .lines()
+            .next()
+            .and_then(|linha| linha.split_whitespace().nth(1))
+            .and_then(|valor| valor.parse::<u16>().ok())
+            .ok_or_else(|| "Status HTTP invalido".to_owned())?;
+        let corpo_resposta = resposta[separador + 4..].to_vec();
+        Ok((status, corpo_resposta))
+    }
+
+    #[tokio::test]
+    #[ignore = "Executado pela CI com MongoDB e binario Omega reais"]
+    async fn omega_end_to_end_real_com_alpha_mongodb_e_remocao_packfile() {
+        use crate::armazenamento::ServicoArmazenamento;
+        use crate::identidades::ServicoIdentidades;
+        use mongodb::Client;
+        use std::fs::{self, OpenOptions};
+        use std::process::{Command, Stdio};
+        use std::time::Duration;
+
+        let uri = std::env::var("MONGODB_URI_TESTE").unwrap();
+        let omega_binario = std::env::var("OMEGA_E2E_BINARY").unwrap();
+        let cliente = Client::with_uri_str(&uri).await.unwrap();
+        let banco_nome = format!("alpha_core_omega_e2e_{}", uuid::Uuid::new_v4());
+        let (mut configuracao, chave) = configuracao_teste();
+        configuracao.mongodb_uri = uri;
+        configuracao.mongodb_banco = banco_nome.clone();
+        configuracao
+            .versoes_aplicativos
+            .insert("vault".to_owned(), vec!["1.0.0".to_owned()]);
+        configuracao.chaves_aplicativos.insert(
+            "vault".to_owned(),
+            HashMap::from([("omega-e2e-key".to_owned(), chave.verifying_key())]),
+        );
+        let armazenamento = ServicoArmazenamento::conectar(&cliente, &banco_nome).await.unwrap();
+        let identidades = ServicoIdentidades::conectar(&cliente, &configuracao).await.unwrap();
+        let aplicacao = construir_aplicacao_com_servicos(
+            configuracao.clone(),
+            None,
+            None,
+            None,
+            Some(std::sync::Arc::new(identidades)),
+            Some(armazenamento),
+        );
+        let alpha_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let alpha_endereco = alpha_listener.local_addr().unwrap();
+        let alpha_servidor = tokio::spawn(async move {
+            axum::serve(alpha_listener, aplicacao).await.unwrap();
+        });
+
+        let agora = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+        let dados_token = DadosToken {
+            sujeito: "conta-omega-e2e".to_owned(),
+            aplicativo: "vault".to_owned(),
+            identificador_chave: "omega-e2e-key".to_owned(),
+            permissoes: vec![
+                "gateway:acessar".to_owned(),
+                "omega:auth:validate".to_owned(),
+                "omega:acessar".to_owned(),
+                "omega:gc:run".to_owned(),
+                "omega:gc:verify".to_owned(),
+                "omega:commit:all".to_owned(),
+                "omega:references:manage".to_owned(),
+            ],
+            expira_em: agora + 900,
+            emissor: "korczaktech".to_owned(),
+            audiencia: "alpha-core".to_owned(),
+            plano: None,
+            identificador_token: None,
+        };
+        let token = encode(
+            &Header::new(Algorithm::HS256),
+            &dados_token,
+            &EncodingKey::from_secret(&configuracao.segredo_token),
+        )
+        .unwrap();
+        let omega_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let omega_endereco = omega_listener.local_addr().unwrap();
+        drop(omega_listener);
+        let omega_dados = tempfile::tempdir().unwrap();
+        let semente = [21_u8; 32];
+        let chave_publica = STANDARD.encode(chave.verifying_key().to_bytes());
+        let chaves_publicas = serde_json::json!({
+            "vault": { "omega-e2e-key": chave_publica }
+        });
+        let mut omega = Command::new(omega_binario)
+            .env("ALPHA_CORE_COMMIT_URL", format!("http://{alpha_endereco}/api/v1/armazenamento/commits"))
+            .env("ALPHA_CORE_INTROSPECTION_URL", format!("http://{alpha_endereco}/api/v1/gateway/introspect"))
+            .env("ALPHA_CORE_GC_VERIFY_URL", format!("http://{alpha_endereco}/api/v1/armazenamento/gc/verify-orphans"))
+            .env("ALPHA_CORE_TOKEN", &token)
+            .env("ALPHA_CORE_APPLICATION", "vault")
+            .env("ALPHA_CORE_VERSION", "1.0.0")
+            .env("ALPHA_CORE_KEY_ID", "omega-e2e-key")
+            .env("ALPHA_CORE_SIGNING_SEED_BASE64", STANDARD.encode(semente))
+            .env("OMEGA_PUBLIC_KEYS_JSON", chaves_publicas.to_string())
+            .env("OMEGA_UPLOAD_LEASE_TTL_SECS", "30")
+            .env("OMEGA_BIND", omega_endereco.to_string())
+            .env("OMEGA_DATA_DIR", omega_dados.path())
+            .stdout(Stdio::null())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .unwrap();
+
+        let mut omega_pronto = false;
+        for _ in 0..100 {
+            if let Ok((status, _)) = requisicao_http_omega(
+                omega_endereco,
+                "GET",
+                "/health",
+                b"",
+                "application/json",
+                &token,
+                "omega-e2e-key",
+                &chave,
+                None,
+            ) {
+                if status == 200 {
+                    omega_pronto = true;
+                    break;
+                }
+            }
+            if omega.try_wait().unwrap().is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert!(omega_pronto, "Servidor Omega real nao iniciou");
+
+        let cas = [0xa5_u8; 32];
+        let mut payload = vec![1_u8];
+        payload.extend_from_slice(&cas);
+        payload.extend_from_slice(&[0_u8; 28]);
+        let cas_hex = hex::encode(cas);
+        let (upload_status, upload_body) = requisicao_http_omega(
+            omega_endereco,
+            "PUT",
+            &format!("/api/v1/chunks/{cas_hex}"),
+            &payload,
+            "application/octet-stream",
+            &token,
+            "omega-e2e-key",
+            &chave,
+            None,
+        )
+        .unwrap();
+        assert_eq!(upload_status, 201, "{}", String::from_utf8_lossy(&upload_body));
+
+        let idempotency_key = "omega-e2e-commit-00000001";
+        let manifesto = serde_json::json!({
+            "manifest": {
+                "file_id": "arquivo-omega-e2e",
+                "file_name": "e2e.bin",
+                "content_type": "application/octet-stream",
+                "size": 12,
+                "chunks": [{ "cas_id": cas_hex, "offset": 0, "length": 12 }]
+            }
+        });
+        let corpo_commit = serde_json::to_vec(&manifesto).unwrap();
+        let (commit_status, commit_body) = requisicao_http_omega(
+            omega_endereco,
+            "POST",
+            "/api/v1/manifests/commit",
+            &corpo_commit,
+            "application/json",
+            &token,
+            "omega-e2e-key",
+            &chave,
+            Some(idempotency_key),
+        )
+        .unwrap();
+        assert_eq!(commit_status, 201, "{}", String::from_utf8_lossy(&commit_body));
+
+        let banco = cliente.database(&banco_nome);
+        let commits = banco.collection::<mongodb::bson::Document>("commits_omega");
+        let mut callback_confirmado = false;
+        for _ in 0..100 {
+            if commits
+                .find_one(mongodb::bson::doc! {
+                    "account_id": "conta-omega-e2e",
+                    "idempotency_key": idempotency_key
+                })
+                .await
+                .unwrap()
+                .is_some()
+            {
+                callback_confirmado = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert!(callback_confirmado, "Callback real nao persistiu commit no MongoDB");
+
+        let referencia = serde_json::to_vec(&serde_json::json!({
+            "account_id": "conta-omega-e2e",
+            "file_id": "arquivo-omega-e2e"
+        }))
+        .unwrap();
+        let (remocao_status, remocao_body) = requisicao_http_omega(
+            alpha_endereco,
+            "POST",
+            "/api/v1/armazenamento/referencias/remover",
+            &referencia,
+            "application/json",
+            &token,
+            "omega-e2e-key",
+            &chave,
+            None,
+        )
+        .unwrap();
+        assert_eq!(remocao_status, 200, "{}", String::from_utf8_lossy(&remocao_body));
+
+        tokio::time::sleep(Duration::from_secs(31)).await;
+        let diretorio_packs = omega_dados.path().join("storage/packs");
+        let pack_path = fs::read_dir(&diretorio_packs)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entrada| entrada.path())
+            .find(|caminho| caminho.extension().and_then(|valor| valor.to_str()) == Some("pack"))
+            .expect("Packfile do upload nao encontrado");
+        let pack = OpenOptions::new().write(true).open(&pack_path).unwrap();
+        pack.set_times(std::fs::FileTimes::new().set_modified(std::time::UNIX_EPOCH))
+            .unwrap();
+
+        let gc_body = serde_json::to_vec(&serde_json::json!({ "minimum_age_seconds": 3600 })).unwrap();
+        let (gc_status, gc_resposta) = requisicao_http_omega(
+            omega_endereco,
+            "POST",
+            "/api/v1/gc/run",
+            &gc_body,
+            "application/json",
+            &token,
+            "omega-e2e-key",
+            &chave,
+            None,
+        )
+        .unwrap();
+        assert_eq!(gc_status, 200, "{}", String::from_utf8_lossy(&gc_resposta));
+        assert!(!pack_path.exists(), "GC nao removeu fisicamente o packfile");
+
+        omega.kill().unwrap();
+        omega.wait().unwrap();
+        alpha_servidor.abort();
+        cliente.database(&banco_nome).drop().await.unwrap();
+    }
+
     #[tokio::test]
     #[ignore = "Executado pela CI com MongoDB descartavel"]
     async fn callback_omega_real_valida_assinatura_autorizacao_e_persiste_idempotencia() {
