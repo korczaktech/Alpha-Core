@@ -206,8 +206,7 @@ impl ServicoArmazenamento {
                 self.registrar_evento_documento(evento).await?;
             }
 
-            let (event_count, last_sequence, rolling_hash) =
-                self.calcular_checkpoint_eventos().await?;
+            let (event_count, last_sequence, rolling_hash) = self.calcular_checkpoint_eventos().await?;
             self.referencias_meta
                 .insert_one(doc! {
                     "_id": "eventos_v1",
@@ -367,57 +366,25 @@ impl ServicoArmazenamento {
         let mut hash_anterior = [0_u8; 32];
         let mut quantidade = 0_i64;
         let mut ultima_sequencia = 0_i64;
-        while let Some(evento) = cursor
-            .try_next()
-            .await
-            .map_err(|_| "Falha ao ler evento para checkpoint Omega".to_owned())?
-        {
-            let sequence = evento
-                .get_i64("sequence")
-                .map_err(|_| "Evento Omega sem sequence valida".to_owned())?;
+        while let Some(evento) = cursor.try_next().await.map_err(|_| "Falha ao ler evento para checkpoint Omega".to_owned())? {
+            let sequence = evento.get_i64("sequence").map_err(|_| "Evento Omega sem sequence valida".to_owned())?;
             if sequence <= ultima_sequencia {
                 return Err("Historico Omega possui sequencias nao crescentes".to_owned());
             }
-            let identificador = evento
-                .get_str("_id")
-                .map_err(|_| "Evento Omega sem identificador string".to_owned())?;
-            let account_id = evento
-                .get_str("account_id")
-                .map_err(|_| "Evento Omega sem account_id".to_owned())?;
-            let file_id = evento
-                .get_str("file_id")
-                .map_err(|_| "Evento Omega sem file_id".to_owned())?;
-            let manifest_hash = evento
-                .get_str("manifest_hash")
-                .map_err(|_| "Evento Omega sem manifest_hash".to_owned())?;
+            let identificador = evento.get_str("_id").map_err(|_| "Evento Omega sem identificador string".to_owned())?;
+            let account_id = evento.get_str("account_id").map_err(|_| "Evento Omega sem account_id".to_owned())?;
+            let file_id = evento.get_str("file_id").map_err(|_| "Evento Omega sem file_id".to_owned())?;
+            let manifest_hash = evento.get_str("manifest_hash").map_err(|_| "Evento Omega sem manifest_hash".to_owned())?;
             let cas_ids = evento
                 .get_array("cas_ids")
                 .map_err(|_| "Evento Omega sem cas_ids".to_owned())?
                 .iter()
-                .map(|valor| {
-                    valor
-                        .as_str()
-                        .map(str::to_owned)
-                        .ok_or_else(|| "Evento Omega possui CAS invalido".to_owned())
-                })
+                .map(|valor| valor.as_str().map(str::to_owned).ok_or_else(|| "Evento Omega possui CAS invalido".to_owned()))
                 .collect::<Result<Vec<_>, _>>()?;
-            let updated_at_unix = evento
-                .get_i64("updated_at_unix")
-                .map_err(|_| "Evento Omega sem updated_at_unix".to_owned())?;
-            let deleted = evento
-                .get_bool("deleted")
-                .map_err(|_| "Evento Omega sem deleted".to_owned())?;
-            let conteudo = serde_json::to_vec(&(
-                sequence,
-                identificador,
-                account_id,
-                file_id,
-                manifest_hash,
-                cas_ids,
-                updated_at_unix,
-                deleted,
-            ))
-            .map_err(|_| "Falha ao serializar evento para rolling hash Omega".to_owned())?;
+            let updated_at_unix = evento.get_i64("updated_at_unix").map_err(|_| "Evento Omega sem updated_at_unix".to_owned())?;
+            let deleted = evento.get_bool("deleted").map_err(|_| "Evento Omega sem deleted".to_owned())?;
+            let conteudo = serde_json::to_vec(&(sequence, identificador, account_id, file_id, manifest_hash, cas_ids, updated_at_unix, deleted))
+                .map_err(|_| "Falha ao serializar evento para rolling hash Omega".to_owned())?;
             let mut hasher = blake3::Hasher::new();
             hasher.update(&hash_anterior);
             hasher.update(&conteudo);
@@ -431,8 +398,7 @@ impl ServicoArmazenamento {
     }
 
     async fn atualizar_checkpoint_eventos(&self, _sequence: i64) -> Result<(), String> {
-        let (event_count, last_sequence, rolling_hash) =
-            self.calcular_checkpoint_eventos().await?;
+        let (event_count, last_sequence, rolling_hash) = self.calcular_checkpoint_eventos().await?;
         self.referencias_meta
             .update_one(
                 doc! { "_id": "eventos_v1" },
@@ -459,16 +425,11 @@ impl ServicoArmazenamento {
         let ultima_esperada = checkpoint.get_i64("last_sequence").ok();
         let hash_esperado = checkpoint.get_str("rolling_hash").ok();
         if let Some(hash) = hash_esperado {
-            if esperado != Some(quantidade)
-                || ultima_esperada != Some(ultimo)
-                || hash != rolling_hash
-            {
+            if esperado != Some(quantidade) || ultima_esperada != Some(ultimo) || hash != rolling_hash {
                 return Err("Integridade do historico Omega divergente: contagem, sequencia ou rolling_hash nao confere; GC bloqueado".to_owned());
             }
         } else {
-            if esperado.is_some_and(|valor| valor != quantidade)
-                || ultima_esperada.is_some_and(|valor| valor != ultimo)
-            {
+            if esperado.is_some_and(|valor| valor != quantidade) || ultima_esperada.is_some_and(|valor| valor != ultimo) {
                 return Err("Checkpoint legado Omega diverge da contagem ou sequencia persistida".to_owned());
             }
             self.referencias_meta
@@ -509,8 +470,7 @@ impl ServicoArmazenamento {
                 .get("_id")
                 .cloned()
                 .ok_or_else(|| "Evento Omega sem identificador durante reordenacao".to_owned())?;
-            let sequence = -i64::try_from(indice + 1)
-                .map_err(|_| "Historico Omega excedeu limite de sequencias".to_owned())?;
+            let sequence = -i64::try_from(indice + 1).map_err(|_| "Historico Omega excedeu limite de sequencias".to_owned())?;
             self.eventos
                 .update_one(doc! { "_id": id }, doc! { "$set": { "sequence": sequence } })
                 .await
@@ -521,20 +481,15 @@ impl ServicoArmazenamento {
                 .get("_id")
                 .cloned()
                 .ok_or_else(|| "Evento Omega sem identificador durante reordenacao".to_owned())?;
-            let sequence = i64::try_from(indice + 1)
-                .map_err(|_| "Historico Omega excedeu limite de sequencias".to_owned())?;
+            let sequence = i64::try_from(indice + 1).map_err(|_| "Historico Omega excedeu limite de sequencias".to_owned())?;
             self.eventos
                 .update_one(doc! { "_id": id }, doc! { "$set": { "sequence": sequence } })
                 .await
                 .map_err(|_| "Falha ao aplicar sequencia historica Omega".to_owned())?;
         }
-        let quantidade = i64::try_from(documentos.len())
-            .map_err(|_| "Historico Omega excedeu limite de sequencias".to_owned())?;
+        let quantidade = i64::try_from(documentos.len()).map_err(|_| "Historico Omega excedeu limite de sequencias".to_owned())?;
         self.sequencias
-            .update_one(
-                doc! { "_id": "omega_global" },
-                doc! { "$set": { "value": quantidade } },
-            )
+            .update_one(doc! { "_id": "omega_global" }, doc! { "$set": { "value": quantidade } })
             .upsert(true)
             .await
             .map_err(|_| "Falha ao sincronizar sequencia global Omega".to_owned())?;
@@ -1062,9 +1017,7 @@ mod testes_integracao {
                 "cas_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
             }]
         });
-        let manifest_hash = blake3::hash(&serializar_manifesto_canonico(&manifest).unwrap())
-            .to_hex()
-            .to_string();
+        let manifest_hash = blake3::hash(&serializar_manifesto_canonico(&manifest).unwrap()).to_hex().to_string();
         servico
             .confirmar(PedidoCommitOmega {
                 account_id: "conta-hash".to_owned(),
@@ -1088,10 +1041,7 @@ mod testes_integracao {
         assert!(servico.validar_checkpoint_eventos().await.is_err());
         assert!(
             servico
-                .verificar_referencias_lote(
-                    "conta-hash",
-                    &["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned()],
-                )
+                .verificar_referencias_lote("conta-hash", &["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned()],)
                 .await
                 .is_err()
         );
@@ -1109,10 +1059,7 @@ mod testes_integracao {
         let cliente = Client::with_uri_str(&uri).await.unwrap();
         let banco_nome = format!("alpha_core_omega_order_{}", uuid::Uuid::new_v4());
         let servico = ServicoArmazenamento::conectar(&cliente, &banco_nome).await.unwrap();
-        let agora = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
+        let agora = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
         let cas = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
         let manifest = json!({
             "file_id": "arquivo-ordem",
@@ -1131,10 +1078,7 @@ mod testes_integracao {
             })
             .await
             .unwrap();
-        servico
-            .remover_referencia("conta-ordem", "arquivo-ordem")
-            .await
-            .unwrap();
+        servico.remover_referencia("conta-ordem", "arquivo-ordem").await.unwrap();
         servico
             .eventos
             .delete_one(doc! { "_id": "commit:conta-ordem:commit-antigo-00000001" })
