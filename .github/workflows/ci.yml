@@ -103,5 +103,11 @@ jobs:
           MONGODB_URI_TESTE: mongodb://127.0.0.1:27017
         run: cargo test servidor::testes::callback_omega_real_valida_assinatura_autorizacao_e_persiste_idempotencia -- --ignored
 
+      - name: Run all ignored MongoDB integration tests and real Omega E2E
+        env:
+          MONGODB_URI_TESTE: mongodb://127.0.0.1:27017
+          OMEGA_E2E_BINARY: ${{ github.workspace }}/KZ-Vault/Omega/target/debug/omega-server
+        run: cargo test -- --ignored
+
       - name: Build release binary
         run: cargo build --workspace --release
