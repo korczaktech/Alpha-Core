@@ -80,3 +80,24 @@ O segredo HS256 permanece somente no Alpha Core. Omega nao recebe nem armazena e
 A chave publica do servico deve estar previamente registrada no documento `configuracao_sistema` (`_id: "principal"`) nos campos `chaves_aplicativos.vault` e `versoes_aplicativos.vault`. A chave privada correspondente fica somente no ambiente do Omega. O endpoint retorna o JWT uma unica vez; ele nao persiste o valor bruto no MongoDB.
 
 O token e privilegiado porque pode registrar commits de qualquer conta e consultar a validade de tokens de clientes. A chave deve ser exclusiva do processo Omega e rotacionada quando houver suspeita de exposicao.
+
+
+### Registro da chave publica no MongoDB
+
+No banco `KOS`, colecao `configuracao_sistema`, documento `_id: "principal"`, adicione a chave publica e a versao sem sobrescrever as demais versoes:
+
+```javascript
+db.configuracao_sistema.updateOne(
+  { _id: "principal" },
+  {
+    $set: {
+      "chaves_aplicativos.vault.omega-server-01": "<CHAVE_PUBLICA_ED25519_BASE64>"
+    },
+    $addToSet: {
+      "versoes_aplicativos.vault": "1.0.0"
+    }
+  }
+)
+```
+
+Depois reinicie o Alpha Core para que a configuracao central seja carregada em memoria. Use o mesmo identificador `omega-server-01` em `ALPHA_CORE_KEY_ID` e na chamada de emissao do token.
