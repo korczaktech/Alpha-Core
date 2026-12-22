@@ -298,7 +298,7 @@ impl ServicoEventos {
             if evento.sujeito != sujeito
                 || evento.destino != aplicativo
                 || evento.estado != "em_entrega"
-                || evento.disponivel_em > agora
+                || evento.disponivel_em < agora
                 || evento.idempotencia.trim().is_empty()
                 || evento.expira_em_data.timestamp_millis() / 1000 != evento.expira_em
             {
