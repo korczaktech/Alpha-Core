@@ -160,7 +160,7 @@ fn resultado_existente(pedido: &PedidoCommitOmega, existente: &Document) -> Resu
 
 #[cfg(test)]
 mod testes {
-    use super::{PedidoCommitOmega, resultado_existente, validar_pedido};
+    use super::{PedidoCommitOmega, resultado_existente, serializar_manifesto_canonico, validar_pedido};
     use mongodb::bson::doc;
     use serde_json::json;
 
