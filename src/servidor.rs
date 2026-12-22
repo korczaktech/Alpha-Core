@@ -805,6 +805,7 @@ struct RespostaTokenServicoOmega {
     expira_em: u64,
     aplicativo: String,
     identificador_chave: String,
+    identificador_token: String,
     permissoes: Vec<String>,
 }
 
@@ -962,7 +963,7 @@ async fn emitir_token_servico_omega(
         emissor: estado.configuracao.emissor_token.clone(),
         audiencia: estado.configuracao.audiencia_token.clone(),
         plano: None,
-        identificador_token: Some(uuid::Uuid::new_v4().to_string()),
+        identificador_token: Some(identificador_token.clone()),
     };
     let token = encode(
         &Header::new(Algorithm::HS256),
