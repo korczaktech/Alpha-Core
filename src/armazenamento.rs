@@ -1,3 +1,5 @@
+//! Persistencia idempotente dos manifestos confirmados pelo Omega.
+
 use std::sync::Arc;
 
 use mongodb::bson::{DateTime, Document, doc};
