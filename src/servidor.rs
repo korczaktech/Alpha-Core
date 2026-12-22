@@ -541,7 +541,7 @@ async fn autenticar_fundador(
         emissor: estado.configuracao.emissor_token.clone(),
         audiencia: estado.configuracao.audiencia_token.clone(),
         plano: Some("fundador".to_owned()),
-        identificador_token: Some(uuid::Uuid::new_v4().to_string()),
+        identificador_token: Some(identificador_token.clone()),
     };
     let jwt = encode(
         &Header::new(Algorithm::HS256),
@@ -952,6 +952,7 @@ async fn emitir_token_servico_omega(
         .map_or(0, |valor| valor.as_secs());
     let expira_em = agora.saturating_add(30 * 24 * 60 * 60);
     let permissoes = vec!["gateway:acessar".to_owned(), "omega:commit:all".to_owned(), "omega:auth:validate".to_owned()];
+    let identificador_token = uuid::Uuid::new_v4().to_string();
     let dados = DadosToken {
         sujeito: "omega-service".to_owned(),
         aplicativo: aplicativo.to_owned(),
@@ -981,6 +982,7 @@ async fn emitir_token_servico_omega(
         expira_em,
         aplicativo: aplicativo.to_owned(),
         identificador_chave: chave.to_owned(),
+        identificador_token,
         permissoes,
     }))
 }
