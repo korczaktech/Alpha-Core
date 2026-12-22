@@ -564,6 +564,41 @@ impl ServicoIdentidades {
         Ok(chaves)
     }
 
+    pub async fn registrar_semente_fundador(
+        &self,
+        aplicativo: &str,
+        identificador: &str,
+        sujeito: &str,
+        envelope: &EnvelopeSementePrivada,
+    ) -> Result<bool, String> {
+        validar_envelope_semente_privada(envelope)?;
+        if !self.fundador_autorizado(sujeito, aplicativo).await? {
+            return Err("entrada:O fundador nao esta ativo para cadastrar a semente privada".to_owned());
+        }
+        let resultado = self
+            .chaves
+            .update_one(
+                doc! {
+                    "aplicativo": aplicativo,
+                    "identificador": identificador,
+                    "sujeito": sujeito,
+                    "estado": "ativa"
+                },
+                doc! {
+                    "$set": {
+                        "semente_privada_algoritmo": &envelope.algoritmo,
+                        "semente_privada_salt": &envelope.salt_base64,
+                        "semente_privada_nonce": &envelope.nonce_base64,
+                        "semente_privada_cifrada": &envelope.cifrado_base64,
+                        "semente_privada_iteracoes": envelope.iteracoes
+                    }
+                },
+            )
+            .await
+            .map_err(|_| "Falha ao persistir semente privada cifrada no MongoDB".to_owned())?;
+        Ok(resultado.matched_count == 1)
+    }
+
     pub async fn consultar_perfil_fundador(&self, url_api: &str, aplicativo: &str, versao: &str) -> Result<Option<PerfilFundador>, String> {
         let chave = self
             .chaves
