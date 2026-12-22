@@ -1589,10 +1589,7 @@ mod testes {
     }
 
     fn criar_requisicao_assinada_com_nonce(chave: &SigningKey, segredo: &[u8], nonce: &str) -> Request<Body> {
-        let agora = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
+        let agora = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
         let data = agora.to_string();
         let corpo = b"{}".to_vec();
         let dados = DadosToken {
@@ -1789,14 +1786,11 @@ mod testes {
 
         let (mut configuracao, chave) = configuracao_teste();
         let segredo = configuracao.segredo_token.clone();
-        configuracao
-            .versoes_aplicativos
-            .insert("vault".to_owned(), vec!["1.0.0".to_owned()]);
+        configuracao.versoes_aplicativos.insert("vault".to_owned(), vec!["1.0.0".to_owned()]);
         configuracao
             .chaves_aplicativos
             .insert("vault".to_owned(), HashMap::from([("omega-http-test-key".to_owned(), chave.verifying_key())]));
-        let aplicacao =
-            construir_aplicacao_com_servicos(configuracao, None, None, None, None, Some(armazenamento));
+        let aplicacao = construir_aplicacao_com_servicos(configuracao, None, None, None, None, Some(armazenamento));
 
         let agora = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
         let token_dados = DadosToken {
