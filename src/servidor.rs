@@ -1846,7 +1846,11 @@ mod testes {
             sujeito: "omega-service".to_owned(),
             aplicativo: "vault".to_owned(),
             identificador_chave: "omega-http-test-key".to_owned(),
-            permissoes: vec!["gateway:acessar".to_owned(), "omega:commit:all".to_owned()],
+            permissoes: vec![
+                "gateway:acessar".to_owned(),
+                "omega:commit:all".to_owned(),
+                "omega:gc:verify".to_owned(),
+            ],
             expira_em: agora + 300,
             emissor: "korczaktech".to_owned(),
             audiencia: "alpha-core".to_owned(),
@@ -1897,6 +1901,43 @@ mod testes {
                 .unwrap()
         };
 
+        let criar_requisicao_gc = |nonce: &str| {
+            let corpo = serde_json::to_vec(&json!({
+                "account_id": "conta-http-integracao",
+                "cas_ids": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]
+            })).unwrap();
+            let data = agora.to_string();
+            let caminho = "/api/v1/armazenamento/gc/verify-orphans";
+            let conteudo = montar_conteudo_assinado(
+                PartesAssinatura {
+                    metodo: "POST",
+                    caminho,
+                    aplicativo: "vault",
+                    versao: "1.0.0",
+                    identificador_chave: "omega-http-test-key",
+                    data: &data,
+                    nonce,
+                    token: &token,
+                },
+                &corpo,
+            );
+            let assinatura = STANDARD.encode(chave.sign(&conteudo).to_bytes());
+            Request::builder()
+                .method("POST")
+                .uri(caminho)
+                .header("authorization", format!("Bearer {token}"))
+                .header("x-aplicativo", "vault")
+                .header("x-versao-aplicativo", "1.0.0")
+                .header("x-chave-id", "omega-http-test-key")
+                .header("x-data-assinatura", data)
+                .header("x-nonce", nonce)
+                .header("x-versao-assinatura", "1")
+                .header("x-assinatura", assinatura)
+                .header("content-type", "application/json")
+                .body(Body::from(corpo))
+                .unwrap()
+        };
+
         let manifesto = json!({
             "file_id": "arquivo-http-integracao",
             "file_name": "integracao.bin",
@@ -1920,6 +1961,15 @@ mod testes {
         let primeira_json: Value = serde_json::from_slice(&primeira_body).unwrap();
         assert_eq!(primeira_json["confirmado"], true);
         assert_eq!(primeira_json["repetido"], false);
+
+        let verificacao_gc = aplicacao.clone()
+            .oneshot(criar_requisicao_gc("omega-gc-http-nonce-000001"))
+            .await.unwrap();
+        assert_eq!(verificacao_gc.status(), StatusCode::OK);
+        let verificacao_body = to_bytes(verificacao_gc.into_body(), 64 * 1024).await.unwrap();
+        let verificacao_json: Value = serde_json::from_slice(&verificacao_body).unwrap();
+        assert_eq!(verificacao_json["account_id"], "conta-http-integracao");
+        assert_eq!(verificacao_json["referenced_cas_ids"].as_array().unwrap().len(), 0);
 
         let repetida = aplicacao
             .clone()
