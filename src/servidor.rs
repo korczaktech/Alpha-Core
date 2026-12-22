@@ -2028,8 +2028,12 @@ mod testes {
             "file_id": "arquivo-http-integracao",
             "file_name": "integracao.bin",
             "content_type": "application/octet-stream",
-            "size": 0,
-            "chunks": []
+            "size": 1,
+            "chunks": [{
+                "cas_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "offset": 0,
+                "length": 1
+            }]
         });
         let primeira = aplicacao
             .clone()
@@ -2053,13 +2057,28 @@ mod testes {
         let verificacao_body = to_bytes(verificacao_gc.into_body(), 64 * 1024).await.unwrap();
         let verificacao_json: Value = serde_json::from_slice(&verificacao_body).unwrap();
         assert_eq!(verificacao_json["account_id"], "conta-http-integracao");
-        assert_eq!(verificacao_json["referenced_cas_ids"].as_array().unwrap().len(), 0);
+        assert_eq!(
+            verificacao_json["referenced_cas_ids"],
+            json!(["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"])
+        );
 
         let remocao = aplicacao.clone().oneshot(criar_requisicao_remocao("omega-gc-remove-nonce-0001")).await.unwrap();
         assert_eq!(remocao.status(), StatusCode::OK);
         let remocao_body = to_bytes(remocao.into_body(), 64 * 1024).await.unwrap();
         let remocao_json: Value = serde_json::from_slice(&remocao_body).unwrap();
         assert_eq!(remocao_json["removida"], true);
+
+        let verificacao_apos_remocao = aplicacao.clone()
+            .oneshot(criar_requisicao_gc("omega-gc-http-nonce-000002"))
+            .await.unwrap();
+        assert_eq!(verificacao_apos_remocao.status(), StatusCode::OK);
+        let verificacao_apos_remocao_body = to_bytes(
+            verificacao_apos_remocao.into_body(),
+            64 * 1024,
+        ).await.unwrap();
+        let verificacao_apos_remocao_json: Value =
+            serde_json::from_slice(&verificacao_apos_remocao_body).unwrap();
+        assert_eq!(verificacao_apos_remocao_json["referenced_cas_ids"].as_array().unwrap().len(), 0);
 
         let repetida = aplicacao
             .clone()
