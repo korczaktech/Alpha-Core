@@ -775,6 +775,10 @@ impl ServicoArmazenamento {
     }
 
     pub async fn remover_referencia(&self, account_id: &str, file_id: &str) -> Result<(), String> {
+        self.executar_com_lock_distribuido(self.remover_referencia_bloqueada(account_id, file_id)).await
+    }
+
+    async fn remover_referencia_bloqueada(&self, account_id: &str, file_id: &str) -> Result<(), String> {
         let _operacao = self.operacoes.lock().await;
         self.validar_checkpoint_eventos().await?;
         let generation_id = self.geracao_ativa().await?;
@@ -905,6 +909,10 @@ impl ServicoArmazenamento {
     }
 
     pub async fn confirmar(&self, pedido: PedidoCommitOmega) -> Result<ResultadoCommitOmega, String> {
+        self.executar_com_lock_distribuido(self.confirmar_bloqueado(pedido)).await
+    }
+
+    async fn confirmar_bloqueado(&self, pedido: PedidoCommitOmega) -> Result<ResultadoCommitOmega, String> {
         let _operacao = self.operacoes.lock().await;
         self.validar_checkpoint_eventos().await?;
         validar_pedido(&pedido)?;
