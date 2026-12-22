@@ -223,6 +223,7 @@ impl ServicoArmazenamento {
 
         self.garantir_sequencias_eventos().await?;
         let mut commits_pendentes = self.commits.find(doc! {}).await.map_err(|_| "Falha ao reconciliar commits Omega".to_owned())?;
+        let mut houve_reconciliacao = false;
         while let Some(documento) = commits_pendentes
             .try_next()
             .await
@@ -237,6 +238,16 @@ impl ServicoArmazenamento {
             let timestamp = documento
                 .get_i64("created_at_unix")
                 .map_err(|_| "Commit Omega sem created_at_unix".to_owned())?;
+            let event_id = format!("commit:{}:{}", account_id, idempotency_key);
+            if self
+                .eventos
+                .find_one(doc! { "_id": &event_id })
+                .await
+                .map_err(|_| "Falha ao verificar evento de commit Omega".to_owned())?
+                .is_none()
+            {
+                houve_reconciliacao = true;
+            }
             let valor = serde_json::to_value(manifest).map_err(|_| "Manifesto MongoDB invalido".to_owned())?;
             self.registrar_evento_manifesto(
                 account_id,
@@ -248,7 +259,9 @@ impl ServicoArmazenamento {
             .await?;
         }
         self.garantir_sequencias_eventos().await?;
-        self.reordenar_eventos_por_tempo().await?;
+        if houve_reconciliacao {
+            self.reordenar_eventos_por_tempo().await?;
+        }
         self.validar_checkpoint_eventos().await?;
         self.referencias
             .delete_many(doc! {})
@@ -1032,6 +1045,122 @@ mod testes_integracao {
     use super::{PedidoCommitOmega, ServicoArmazenamento, serializar_manifesto_canonico};
     use mongodb::Client;
     use serde_json::json;
+
+    #[tokio::test]
+    #[ignore = "Executado pela CI com MongoDB descartavel"]
+    async fn rolling_hash_detecta_adulteracao_e_bloqueia_gc() {
+        use super::PedidoCommitOmega;
+        use mongodb::bson::doc;
+
+        let uri = std::env::var("MONGODB_URI_TESTE").unwrap();
+        let cliente = Client::with_uri_str(&uri).await.unwrap();
+        let banco_nome = format!("alpha_core_omega_hash_{}", uuid::Uuid::new_v4());
+        let servico = ServicoArmazenamento::conectar(&cliente, &banco_nome).await.unwrap();
+        let manifest = json!({
+            "file_id": "arquivo-hash",
+            "chunks": [{
+                "cas_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }]
+        });
+        let manifest_hash = blake3::hash(&serializar_manifesto_canonico(&manifest).unwrap())
+            .to_hex()
+            .to_string();
+        servico
+            .confirmar(PedidoCommitOmega {
+                account_id: "conta-hash".to_owned(),
+                idempotency_key: "commit-hash-00000001".to_owned(),
+                manifest_hash,
+                manifest,
+                created_at_unix: 1_900_000_000,
+            })
+            .await
+            .unwrap();
+
+        servico
+            .eventos
+            .update_one(
+                doc! { "_id": "commit:conta-hash:commit-hash-00000001" },
+                doc! { "$set": { "manifest_hash": "f".repeat(64) } },
+            )
+            .await
+            .unwrap();
+
+        assert!(servico.validar_checkpoint_eventos().await.is_err());
+        assert!(
+            servico
+                .verificar_referencias_lote(
+                    "conta-hash",
+                    &["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned()],
+                )
+                .await
+                .is_err()
+        );
+        cliente.database(&banco_nome).drop().await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "Executado pela CI com MongoDB descartavel"]
+    async fn reconciliacao_reinsere_commit_antigo_antes_de_tombstone_recente() {
+        use super::PedidoCommitOmega;
+        use mongodb::bson::doc;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let uri = std::env::var("MONGODB_URI_TESTE").unwrap();
+        let cliente = Client::with_uri_str(&uri).await.unwrap();
+        let banco_nome = format!("alpha_core_omega_order_{}", uuid::Uuid::new_v4());
+        let servico = ServicoArmazenamento::conectar(&cliente, &banco_nome).await.unwrap();
+        let agora = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let cas = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        let manifest = json!({
+            "file_id": "arquivo-ordem",
+            "chunks": [{ "cas_id": cas }]
+        });
+        let manifest_hash = blake3::hash(&serializar_manifesto_canonico(&manifest).unwrap())
+            .to_hex()
+            .to_string();
+        servico
+            .confirmar(PedidoCommitOmega {
+                account_id: "conta-ordem".to_owned(),
+                idempotency_key: "commit-antigo-00000001".to_owned(),
+                manifest_hash,
+                manifest,
+                created_at_unix: agora.saturating_sub(120),
+            })
+            .await
+            .unwrap();
+        servico
+            .remover_referencia("conta-ordem", "arquivo-ordem")
+            .await
+            .unwrap();
+        servico
+            .eventos
+            .delete_one(doc! { "_id": "commit:conta-ordem:commit-antigo-00000001" })
+            .await
+            .unwrap();
+
+        let recuperado = ServicoArmazenamento::conectar(&cliente, &banco_nome).await.unwrap();
+        let referencia = recuperado
+            .referencias
+            .find_one(doc! {
+                "account_id": "conta-ordem",
+                "file_id": "arquivo-ordem"
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(referencia.get_bool("deleted").unwrap());
+        assert!(
+            recuperado
+                .verificar_referencias_lote("conta-ordem", &[cas.to_owned()])
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        cliente.database(&banco_nome).drop().await.unwrap();
+    }
 
     #[tokio::test]
     #[ignore = "Executado pela CI com MongoDB descartavel"]
