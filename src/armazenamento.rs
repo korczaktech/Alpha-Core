@@ -1186,7 +1186,7 @@ mod testes_integracao {
 
         let uri = std::env::var("MONGODB_URI_TESTE").unwrap();
         let cliente = Client::with_uri_str(&uri).await.unwrap();
-        let banco_nome = format!("alpha_core_omega_checkpoint_degradado_{}", uuid::Uuid::new_v4());
+        let banco_nome = format!("ac_omega_cp_{}", uuid::Uuid::new_v4());
         let servico = ServicoArmazenamento::conectar(&cliente, &banco_nome).await.unwrap();
         let cas = "c".repeat(64);
         let manifest = json!({
@@ -1275,7 +1275,7 @@ mod testes_integracao {
 
         let uri = std::env::var("MONGODB_URI_TESTE").unwrap();
         let cliente = Client::with_uri_str(&uri).await.unwrap();
-        let banco_nome = format!("alpha_core_omega_geracao_{}", uuid::Uuid::new_v4());
+        let banco_nome = format!("ac_omega_gen_{}", uuid::Uuid::new_v4());
         let servico = ServicoArmazenamento::conectar(&cliente, &banco_nome).await.unwrap();
         let mut cas_ids = Vec::new();
 
@@ -1331,7 +1331,7 @@ mod testes_integracao {
     async fn lock_distribuido_serializa_instancias_alpha_core() {
         let uri = std::env::var("MONGODB_URI_TESTE").unwrap();
         let cliente = Client::with_uri_str(&uri).await.unwrap();
-        let banco_nome = format!("alpha_core_omega_lock_{}", uuid::Uuid::new_v4());
+        let banco_nome = format!("ac_omega_lock_{}", uuid::Uuid::new_v4());
         let primeira = ServicoArmazenamento::conectar(&cliente, &banco_nome).await.unwrap();
         let segunda = ServicoArmazenamento::conectar(&cliente, &banco_nome).await.unwrap();
 
