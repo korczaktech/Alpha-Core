@@ -103,6 +103,11 @@ impl ServicoArmazenamento {
             .map_err(|_| "Falha ao consultar migracao do historico Omega".to_owned())?;
 
         if migracao.is_none() {
+            let eventos_previos = self.eventos.count_documents(doc! {}).await
+                .map_err(|_| "Falha ao verificar historico previo para inicializacao do checkpoint Omega".to_owned())?;
+            if eventos_previos != 0 {
+                return Err("Historico Omega preexistente sem eventos_v1; inicializacao automatica recusada para evitar aceitar historico sem checkpoint".to_owned());
+            }
             let mut referencias_legadas = self
                 .referencias
                 .find(doc! {})
@@ -220,6 +225,7 @@ impl ServicoArmazenamento {
                 .map_err(|_| "Falha ao concluir migracao do historico Omega".to_owned())?;
         }
 
+        self.validar_checkpoint_eventos().await?;
         self.garantir_sequencias_eventos().await?;
         let sequencias_temporarias = self
             .eventos
@@ -454,36 +460,27 @@ impl ServicoArmazenamento {
     }
 
     async fn validar_checkpoint_eventos(&self) -> Result<(), String> {
-        let (quantidade, ultimo, rolling_hash) = self.calcular_checkpoint_eventos().await?;
         let checkpoint = self
             .referencias_meta
             .find_one(doc! { "_id": "eventos_v1" })
             .await
             .map_err(|_| "Falha ao consultar checkpoint Omega".to_owned())?
-            .ok_or_else(|| "Checkpoint do historico Omega ausente".to_owned())?;
-        let esperado = checkpoint.get_i64("event_count").ok();
-        let ultima_esperada = checkpoint.get_i64("last_sequence").ok();
-        let hash_esperado = checkpoint.get_str("rolling_hash").ok();
-        if let Some(hash) = hash_esperado {
-            if esperado != Some(quantidade) || ultima_esperada != Some(ultimo) || hash != rolling_hash {
-                return Err("Integridade do historico Omega divergente: contagem, sequencia ou rolling_hash nao confere; GC bloqueado".to_owned());
-            }
-        } else {
-            if esperado.is_some_and(|valor| valor != quantidade) || ultima_esperada.is_some_and(|valor| valor != ultimo) {
-                return Err("Checkpoint legado Omega diverge da contagem ou sequencia persistida".to_owned());
-            }
-            self.referencias_meta
-                .update_one(
-                    doc! { "_id": "eventos_v1" },
-                    doc! { "$set": {
-                        "event_count": quantidade,
-                        "last_sequence": ultimo,
-                        "rolling_hash": &rolling_hash,
-                        "integrity_version": 1_i32
-                    }},
-                )
-                .await
-                .map_err(|_| "Falha ao inicializar rolling_hash do historico Omega".to_owned())?;
+            .ok_or_else(|| "Checkpoint do historico Omega ausente; GC bloqueado".to_owned())?;
+        let esperado = checkpoint
+            .get_i64("event_count")
+            .map_err(|_| "Checkpoint eventos_v1 sem event_count valido; GC bloqueado".to_owned())?;
+        let ultima_esperada = checkpoint
+            .get_i64("last_sequence")
+            .map_err(|_| "Checkpoint eventos_v1 sem last_sequence valido; GC bloqueado".to_owned())?;
+        let hash_esperado = checkpoint
+            .get_str("rolling_hash")
+            .map_err(|_| "Checkpoint eventos_v1 sem rolling_hash valido; GC bloqueado".to_owned())?;
+        if hash_esperado.len() != 64 || !hash_esperado.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err("Checkpoint eventos_v1 possui rolling_hash invalido; GC bloqueado".to_owned());
+        }
+        let (quantidade, ultimo, rolling_hash) = self.calcular_checkpoint_eventos().await?;
+        if esperado != quantidade || ultima_esperada != ultimo || hash_esperado != rolling_hash {
+            return Err("Integridade do historico Omega divergente: contagem, sequencia ou rolling_hash nao confere; GC bloqueado".to_owned());
         }
         Ok(())
     }
