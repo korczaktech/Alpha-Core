@@ -1860,8 +1860,14 @@ mod testes {
             .oneshot(criar_requisicao("omega-http-nonce-00000001", manifesto.clone()))
             .await
             .unwrap();
-        assert_eq!(primeira.status(), StatusCode::OK);
+        let primeira_status = primeira.status();
         let primeira_body = to_bytes(primeira.into_body(), 64 * 1024).await.unwrap();
+        assert_eq!(
+            primeira_status,
+            StatusCode::OK,
+            "resposta do callback Omega: {}",
+            String::from_utf8_lossy(&primeira_body)
+        );
         let primeira_json: Value = serde_json::from_slice(&primeira_body).unwrap();
         assert_eq!(primeira_json["confirmado"], true);
         assert_eq!(primeira_json["repetido"], false);
