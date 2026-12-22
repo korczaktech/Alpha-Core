@@ -106,7 +106,8 @@ impl ServicoArmazenamento {
                 .as_secs(),
         )
         .map_err(|_| "Horario excedeu o limite para lock Omega".to_owned())?;
-        let resultado = self.locks
+        let resultado = self
+            .locks
             .find_one_and_update(
                 doc! {
                     "_id": "omega_references",
@@ -160,12 +161,14 @@ impl ServicoArmazenamento {
     }
 
     async fn geracao_ativa(&self) -> Result<String, String> {
-        let metadata = self.referencias_meta
+        let metadata = self
+            .referencias_meta
             .find_one(doc! { "_id": "eventos_v1" })
             .await
             .map_err(|erro| format!("Falha ao consultar geracao ativa Omega: {erro}"))?
             .ok_or_else(|| "Metadata eventos_v1 ausente; GC bloqueado".to_owned())?;
-        let generation = metadata.get_str("active_generation")
+        let generation = metadata
+            .get_str("active_generation")
             .map_err(|_| "active_generation ausente ou invalida; GC bloqueado".to_owned())?;
         if generation.trim().is_empty() {
             return Err("active_generation vazia; GC bloqueado".to_owned());
@@ -187,10 +190,15 @@ impl ServicoArmazenamento {
             .map_err(|_| "Falha ao consultar migracao do historico Omega".to_owned())?;
 
         if migracao.is_none() {
-            let eventos_previos = self.eventos.count_documents(doc! {}).await
+            let eventos_previos = self
+                .eventos
+                .count_documents(doc! {})
+                .await
                 .map_err(|_| "Falha ao verificar historico previo para inicializacao do checkpoint Omega".to_owned())?;
             if eventos_previos != 0 {
-                return Err("Historico Omega preexistente sem eventos_v1; inicializacao automatica recusada para evitar aceitar historico sem checkpoint".to_owned());
+                return Err(
+                    "Historico Omega preexistente sem eventos_v1; inicializacao automatica recusada para evitar aceitar historico sem checkpoint".to_owned(),
+                );
             }
             let mut referencias_legadas = self
                 .referencias
@@ -428,14 +436,14 @@ impl ServicoArmazenamento {
             match self.referencias.update_one(filtro, atualizacao).upsert(true).await {
                 Ok(_) => {}
                 Err(erro) if erro.to_string().contains("E11000") => {}
-                Err(_) => return Err("Falha ao materializar historico de referencias Omega".to_owned()),
+                Err(_) => {
+                    return Err("Falha ao materializar historico de referencias Omega".to_owned());
+                }
             }
         }
-        let publicado = self.referencias_meta
-            .update_one(
-                doc! { "_id": "eventos_v1" },
-                doc! { "$set": { "active_generation": &generation_id } },
-            )
+        let publicado = self
+            .referencias_meta
+            .update_one(doc! { "_id": "eventos_v1" }, doc! { "$set": { "active_generation": &generation_id } })
             .await
             .map_err(|erro| format!("Falha ao publicar geracao de referencias Omega: {erro}"))?;
         if publicado.matched_count != 1 {
@@ -1214,38 +1222,45 @@ mod testes_integracao {
             "chunks": [{ "cas_id": cas }]
         });
         let manifest_hash = blake3::hash(&serializar_manifesto_canonico(&manifest).unwrap()).to_hex().to_string();
-        servico.confirmar(PedidoCommitOmega {
-            account_id: "conta-checkpoint-degradado".to_owned(),
-            idempotency_key: "commit-checkpoint-000001".to_owned(),
-            manifest_hash,
-            manifest,
-            created_at_unix: 1_900_000_000,
-        }).await.unwrap();
+        servico
+            .confirmar(PedidoCommitOmega {
+                account_id: "conta-checkpoint-degradado".to_owned(),
+                idempotency_key: "commit-checkpoint-000001".to_owned(),
+                manifest_hash,
+                manifest,
+                created_at_unix: 1_900_000_000,
+            })
+            .await
+            .unwrap();
 
-        let original = servico.referencias_meta
+        let original = servico
+            .referencias_meta
             .find_one(doc! { "_id": "eventos_v1" })
-            .await.unwrap().unwrap();
+            .await
+            .unwrap()
+            .unwrap();
 
         for campo in ["rolling_hash", "event_count", "last_sequence"] {
-            servico.referencias_meta
-                .update_one(
-                    doc! { "_id": "eventos_v1" },
-                    doc! { "$unset": { campo: "" } },
-                )
-                .await.unwrap();
+            servico
+                .referencias_meta
+                .update_one(doc! { "_id": "eventos_v1" }, doc! { "$unset": { campo: "" } })
+                .await
+                .unwrap();
 
             assert!(servico.validar_checkpoint_eventos().await.is_err(), "{campo} ausente deve falhar fechado");
             assert!(
-                servico.verificar_referencias_lote(
-                    "conta-checkpoint-degradado",
-                    &[cas.clone()],
-                ).await.is_err(),
+                servico
+                    .verificar_referencias_lote("conta-checkpoint-degradado", &[cas.clone()])
+                    .await
+                    .is_err(),
                 "GC deve ser bloqueado quando {campo} estiver ausente"
             );
 
-            servico.referencias_meta
+            servico
+                .referencias_meta
                 .replace_one(doc! { "_id": "eventos_v1" }, original.clone())
-                .await.unwrap();
+                .await
+                .unwrap();
         }
 
         cliente.database(&banco_nome).drop().await.unwrap();
