@@ -92,19 +92,23 @@ function connect(){
    candidate.app=perfil.aplicativo;candidate.version=perfil.versao_aplicativo;candidate.keyId=perfil.identificador_chave;
    base=candidate.api.replace(/\/$/,"");
    auth=candidate;
-   let seed=seedInformada;
+   let seed=seedInformada,envelopeNovo=null;
    if(!seed){
-    if(!perfil.semente_privada_cifrada)throw Error("Não existe semente privada cifrada no MongoDB. Execute a recuperação para cadastrar uma.");
+    if(!perfil.semente_privada_cifrada)throw Error("Não existe semente privada cifrada no MongoDB. Informe a semente ou execute a recuperação.");
     seed=await decifrarSementePrivada(perfil.semente_privada_cifrada,senha);
+   }else{
+    if(senha.length<16)throw Error("Para salvar a semente no MongoDB, use uma senha exclusiva de ao menos 16 caracteres.");
+    envelopeNovo=await cifrarSementePrivada(seed,senha);
    }
    const privada=await validarParEd25519(seed,perfil.chave_publica);
    await guardarChavePrivada(privada);
    const data=await loginAssinado({});
    auth={...candidate,token:data.jwt_administrativo};
    sessionStorage.setItem(STORE,JSON.stringify(auth));
+   if(envelopeNovo)await signed("/api/v1/privado/identidades/semente",envelopeNovo);
    form.elements.namedItem("seed").value="";
    form.elements.namedItem("vaultPassword").value="";
-   message.textContent="Login concluído. Sessão válida até "+new Date(data.expira_em_unix*1000).toLocaleString("pt-BR")+".";
+   message.textContent=(envelopeNovo?"Semente cifrada e salva no MongoDB. ":"")+"Login concluído. Sessão válida até "+new Date(data.expira_em_unix*1000).toLocaleString("pt-BR")+".";
    state("Fundador autenticado","ok");
    if(page==="overview")loadOverview();
    if(page==="telemetry")loadTelemetry();
@@ -127,6 +131,7 @@ function connect(){
    const perfil=await carregarPerfilFundador();
    const apiFinal=perfil?.url_api_publica||api;
    base=apiFinal;
+   authForm.elements.namedItem("api").value=apiFinal;
    const app=perfil?.aplicativo||"alpha-admin";
    const version=perfil?.versao_aplicativo||authForm.elements.namedItem("version").value.trim()||"1.0.0";
    const keyId=recovery.keyId.trim();
