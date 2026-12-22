@@ -126,6 +126,7 @@ fn construir_aplicacao_com_servicos(
         .route("/api/v1/sincronizacao/inscricoes", post(inscrever_sincronizacao))
         .route("/api/v1/sincronizacao/deltas", post(publicar_delta))
         .route("/api/v1/armazenamento/commits", post(registrar_commit_omega))
+        .route("/api/v1/privado/armazenamento/servico/token", post(emitir_token_servico_omega))
         .route("/api/v1/sincronizacao/consultar", post(consultar_deltas))
         .route("/api/v1/telemetria/heartbeat", post(registrar_heartbeat))
         .route("/api/v1/privado/telemetria/resumo", post(consultar_telemetria))
@@ -789,6 +790,86 @@ async fn inscrever_sincronizacao(
     let servico = obter_sincronizacao(&estado)?;
     servico.inscrever(&identidade.aplicativo, pedido.recursos).await.map_err(erro_sincronizacao)?;
     Ok(Json(ResultadoOperacao { concluido: true }))
+}
+
+#[derive(Debug, Deserialize)]
+struct PedidoTokenServicoOmega {
+    identificador_chave: String,
+    versao_aplicativo: String,
+}
+
+#[derive(Debug, Serialize)]
+struct RespostaTokenServicoOmega {
+    token: String,
+    expira_em: u64,
+    aplicativo: String,
+    identificador_chave: String,
+    permissoes: Vec<String>,
+}
+
+async fn emitir_token_servico_omega(
+    State(estado): State<EstadoAplicacao>,
+    Extension(identidade): Extension<IdentidadeAutenticada>,
+    Json(pedido): Json<PedidoTokenServicoOmega>,
+) -> Result<Json<RespostaTokenServicoOmega>, (StatusCode, Json<RespostaErro>)> {
+    validar_acesso_fundador_com_permissao(&estado, &identidade, "identidade:gerenciar")?;
+    confirmar_fundador_no_mongodb(&estado, &identidade).await?;
+
+    let aplicativo = "vault";
+    let chave = pedido.identificador_chave.trim();
+    let versoes = estado.configuracao.versoes_aplicativos.get(aplicativo);
+    if !versoes.is_some_and(|valores| versao_permitida(valores, &pedido.versao_aplicativo)) {
+        return Err(resposta_evento(
+            StatusCode::UPGRADE_REQUIRED,
+            "versao_bloqueada",
+            "A versao Vault informada nao esta autorizada no Alpha Core",
+        ));
+    }
+    if !estado.configuracao.chaves_aplicativos
+        .get(aplicativo)
+        .is_some_and(|chaves| chaves.contains_key(chave))
+    {
+        return Err(resposta_evento(
+            StatusCode::NOT_FOUND,
+            "chave_nao_cadastrada",
+            "A chave publica do servico Omega precisa estar cadastrada em configuracao_sistema",
+        ));
+    }
+
+    let agora = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |valor| valor.as_secs());
+    let expira_em = agora.saturating_add(30 * 24 * 60 * 60);
+    let permissoes = vec!["gateway:acessar".to_owned(), "omega:commit:all".to_owned()];
+    let dados = DadosToken {
+        sujeito: "omega-service".to_owned(),
+        aplicativo: aplicativo.to_owned(),
+        identificador_chave: chave.to_owned(),
+        permissoes: permissoes.clone(),
+        expira_em,
+        emissor: estado.configuracao.emissor_token.clone(),
+        audiencia: estado.configuracao.audiencia_token.clone(),
+        plano: None,
+        identificador_token: Some(uuid::Uuid::new_v4().to_string()),
+    };
+    let token = encode(
+        &Header::new(Algorithm::HS256),
+        &dados,
+        &EncodingKey::from_secret(&estado.configuracao.segredo_token),
+    )
+    .map_err(|_| resposta_evento(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "falha_emissao_token",
+        "Nao foi possivel emitir o token de servico Omega",
+    ))?;
+
+    Ok(Json(RespostaTokenServicoOmega {
+        token,
+        expira_em,
+        aplicativo: aplicativo.to_owned(),
+        identificador_chave: chave.to_owned(),
+        permissoes,
+    }))
 }
 
 async fn registrar_commit_omega(
