@@ -334,38 +334,7 @@ impl ServicoArmazenamento {
 
         self.validar_checkpoint_eventos().await?;
         self.garantir_sequencias_eventos().await?;
-        let sequencias_temporarias = self
-            .eventos
-            .count_documents(doc! { "sequence": { "$lt": 0 } })
-            .await
-            .map_err(|_| "Falha ao verificar sequencias temporarias Omega".to_owned())?
-            > 0;
-        let reordenacao_pendente = self
-            .referencias_meta
-            .find_one(doc! { "_id": "eventos_v1" })
-            .await
-            .map_err(|_| "Falha ao consultar estado da reordenacao Omega".to_owned())?
-            .and_then(|documento| documento.get_bool("reordering").ok())
-            .unwrap_or(false);
-        let checkpoint_anterior = self
-            .referencias_meta
-            .find_one(doc! { "_id": "eventos_v1" })
-            .await
-            .map_err(|_| "Falha ao consultar checkpoint antes da reconciliacao Omega".to_owned())?
-            .ok_or_else(|| "Checkpoint do historico Omega ausente antes da reconciliacao".to_owned())?;
-        let (quantidade_anterior, ultima_anterior, hash_anterior) = self.calcular_checkpoint_eventos().await?;
-        let quantidade_esperada = checkpoint_anterior.get_i64("event_count").ok();
-        let ultima_esperada = checkpoint_anterior.get_i64("last_sequence").ok();
-        let hash_esperado = checkpoint_anterior.get_str("rolling_hash").ok().map(str::to_owned);
-        let quantidade_defasada = quantidade_esperada.is_some_and(|esperada| esperada > quantidade_anterior);
-        if let Some(hash) = hash_esperado.as_deref() {
-            let checkpoint_confere = quantidade_esperada == Some(quantidade_anterior) && ultima_esperada == Some(ultima_anterior) && hash == hash_anterior;
-            if !checkpoint_confere && !quantidade_defasada && !reordenacao_pendente && !sequencias_temporarias {
-                return Err("Historico Omega adulterado ou inconsistente antes da reconciliacao; GC bloqueado".to_owned());
-            }
-        }
         let mut commits_pendentes = self.commits.find(doc! {}).await.map_err(|_| "Falha ao reconciliar commits Omega".to_owned())?;
-        let mut houve_reconciliacao = sequencias_temporarias || reordenacao_pendente;
         while let Some(documento) = commits_pendentes
             .try_next()
             .await
@@ -380,16 +349,6 @@ impl ServicoArmazenamento {
             let timestamp = documento
                 .get_i64("created_at_unix")
                 .map_err(|_| "Commit Omega sem created_at_unix".to_owned())?;
-            let event_id = format!("commit:{}:{}", account_id, idempotency_key);
-            if self
-                .eventos
-                .find_one(doc! { "_id": &event_id })
-                .await
-                .map_err(|_| "Falha ao verificar evento de commit Omega".to_owned())?
-                .is_none()
-            {
-                houve_reconciliacao = true;
-            }
             let valor = serde_json::to_value(manifest).map_err(|_| "Manifesto MongoDB invalido".to_owned())?;
             self.registrar_evento_manifesto(
                 account_id,
@@ -401,24 +360,13 @@ impl ServicoArmazenamento {
             .await?;
         }
         self.garantir_sequencias_eventos().await?;
-        if houve_reconciliacao {
-            self.reordenar_eventos_por_tempo().await?;
-            if quantidade_defasada {
-                let (quantidade_recuperada, ultima_recuperada, hash_recuperado) = self.calcular_checkpoint_eventos().await?;
-                if quantidade_esperada != Some(quantidade_recuperada)
-                    || ultima_esperada != Some(ultima_recuperada)
-                    || hash_esperado.as_deref() != Some(hash_recuperado.as_str())
-                {
-                    return Err("Reconstrucao historica Omega nao corresponde ao checkpoint anterior; GC bloqueado".to_owned());
-                }
-            }
-        }
+        self.reordenar_eventos_por_tempo().await?;
         self.validar_checkpoint_eventos().await?;
         let generation_id = uuid::Uuid::new_v4().to_string();
         let mut eventos = self
             .eventos
             .find(doc! {})
-            .sort(doc! { "sequence": 1, "_id": 1 })
+            .sort(doc! { "updated_at_unix": 1, "_id": 1 })
             .await
             .map_err(|_| "Falha ao ler historico de referencias Omega".to_owned())?;
         while let Some(evento) = eventos
@@ -615,55 +563,31 @@ impl ServicoArmazenamento {
     }
 
     async fn reordenar_eventos_por_tempo(&self) -> Result<(), String> {
-        use futures_util::TryStreamExt;
-
-        self.referencias_meta
-            .update_one(doc! { "_id": "eventos_v1" }, doc! { "$set": { "reordering": true } })
-            .await
-            .map_err(|_| "Falha ao marcar reordenacao historica Omega".to_owned())?;
-        let mut cursor = self
+        self.validar_checkpoint_eventos().await?;
+        let quantidade = self
             .eventos
-            .find(doc! {})
-            .sort(doc! { "updated_at_unix": 1, "_id": 1 })
+            .count_documents(doc! {})
             .await
-            .map_err(|_| "Falha ao ordenar historico Omega pela linha do tempo".to_owned())?;
-        let mut documentos = Vec::new();
-        while let Some(documento) = cursor
-            .try_next()
+            .map_err(|erro| format!("Falha ao contar historico Omega para ordenacao logica: {erro}"))?;
+        let atualizado = self
+            .referencias_meta
+            .update_one(
+                doc! { "_id": "eventos_v1" },
+                doc! {
+                    "$set": {
+                        "reordering": false,
+                        "logical_order": "updated_at_unix",
+                        "logical_order_event_count": i64::try_from(quantidade)
+                            .map_err(|_| "Historico Omega excedeu o limite de contagem".to_owned())?
+                    }
+                },
+            )
             .await
-            .map_err(|_| "Falha ao percorrer historico Omega para reordenacao".to_owned())?
-        {
-            documentos.push(documento);
+            .map_err(|erro| format!("Falha ao registrar ordenacao logica Omega: {erro}"))?;
+        if atualizado.matched_count != 1 {
+            return Err("Checkpoint Omega ausente durante ordenacao logica; GC bloqueado".to_owned());
         }
-        for (indice, documento) in documentos.iter().enumerate() {
-            let id = documento
-                .get("_id")
-                .cloned()
-                .ok_or_else(|| "Evento Omega sem identificador durante reordenacao".to_owned())?;
-            let sequence = -i64::try_from(indice + 1).map_err(|_| "Historico Omega excedeu limite de sequencias".to_owned())?;
-            self.eventos
-                .update_one(doc! { "_id": id }, doc! { "$set": { "sequence": sequence } })
-                .await
-                .map_err(|_| "Falha ao reservar sequencia temporaria Omega".to_owned())?;
-        }
-        for (indice, documento) in documentos.iter().enumerate() {
-            let id = documento
-                .get("_id")
-                .cloned()
-                .ok_or_else(|| "Evento Omega sem identificador durante reordenacao".to_owned())?;
-            let sequence = i64::try_from(indice + 1).map_err(|_| "Historico Omega excedeu limite de sequencias".to_owned())?;
-            self.eventos
-                .update_one(doc! { "_id": id }, doc! { "$set": { "sequence": sequence } })
-                .await
-                .map_err(|_| "Falha ao aplicar sequencia historica Omega".to_owned())?;
-        }
-        let quantidade = i64::try_from(documentos.len()).map_err(|_| "Historico Omega excedeu limite de sequencias".to_owned())?;
-        self.sequencias
-            .update_one(doc! { "_id": "omega_global" }, doc! { "$set": { "value": quantidade } })
-            .upsert(true)
-            .await
-            .map_err(|_| "Falha ao sincronizar sequencia global Omega".to_owned())?;
-        self.atualizar_checkpoint_eventos(quantidade).await
+        Ok(())
     }
 
     async fn registrar_evento_documento(&self, mut evento: Document) -> Result<i64, String> {
