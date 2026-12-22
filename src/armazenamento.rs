@@ -44,6 +44,49 @@ impl ServicoArmazenamento {
         Ok(Arc::new(Self { commits }))
     }
 
+    pub async fn verificar_referencias_lote(
+        &self,
+        account_id: &str,
+        cas_ids: &[String],
+    ) -> Result<Vec<String>, String> {
+        use futures_util::TryStreamExt;
+        use std::collections::BTreeSet;
+
+        if account_id.trim().is_empty() || account_id.len() > 256 {
+            return Err("account_id invalido".to_owned());
+        }
+        if cas_ids.is_empty() || cas_ids.len() > 256 {
+            return Err("o lote deve conter de 1 a 256 identificadores CAS".to_owned());
+        }
+        if cas_ids.iter().any(|cas| cas.len() != 64 || !cas.bytes().all(|byte| byte.is_ascii_hexdigit())) {
+            return Err("identificador CAS invalido".to_owned());
+        }
+        let valores = cas_ids.iter().map(|cas| cas.to_ascii_lowercase()).collect::<Vec<_>>();
+        let filtro = doc! {
+            "account_id": account_id,
+            "manifest.chunks.cas_id": { "$in": &valores }
+        };
+        let mut cursor = self.commits.find(filtro)
+            .projection(doc! { "_id": 0, "manifest.chunks.cas_id": 1 })
+            .await
+            .map_err(|_| "Falha ao consultar referencias de armazenamento".to_owned())?;
+        let mut referenciados = BTreeSet::new();
+        while let Some(documento) = cursor.try_next().await
+            .map_err(|_| "Falha ao percorrer referencias de armazenamento".to_owned())?
+        {
+            if let Ok(chunks) = documento.get_array("manifest.chunks") {
+                for chunk in chunks {
+                    if let Some(cas) = chunk.as_document().and_then(|valor| valor.get_str("cas_id").ok()) {
+                        if valores.iter().any(|solicitado| solicitado == cas) {
+                            referenciados.insert(cas.to_owned());
+                        }
+                    }
+                }
+            }
+        }
+        Ok(referenciados.into_iter().collect())
+    }
+
     pub async fn confirmar(&self, pedido: PedidoCommitOmega) -> Result<ResultadoCommitOmega, String> {
         validar_pedido(&pedido)?;
         let filtro = doc! {
