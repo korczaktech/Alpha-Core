@@ -996,6 +996,7 @@ mod testes {
         let configuracao = Configuracao {
             mongodb_uri: uri.clone(),
             mongodb_banco: nome_banco.clone(),
+            url_api_publica: "https://api.alphacore.korczaktech.com.br".to_owned(),
             endereco: "127.0.0.1:8080".parse().unwrap(),
             nivel_log: "info".to_owned(),
             confiar_ip_encaminhado: false,
@@ -1031,6 +1032,7 @@ mod testes {
                     identificador: "instalacao-02".to_owned(),
                     sujeito: None,
                     chave_publica: STANDARD.encode(chave_nova.verifying_key().to_bytes()),
+                    envelope_semente_privada: None,
                 },
             )
             .await
