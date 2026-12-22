@@ -109,9 +109,14 @@ fn validar_pedido(pedido: &PedidoCommitOmega) -> Result<(), String> {
     if !pedido.manifest.is_object() {
         return Err("entrada:manifest precisa ser um objeto JSON".to_owned());
     }
-    let tamanho = serde_json::to_vec(&pedido.manifest).map_err(|_| "entrada:manifest invalido".to_owned())?.len();
-    if tamanho > 4 * 1024 * 1024 {
+    let serializado = serde_json::to_vec(&pedido.manifest)
+        .map_err(|_| "entrada:manifest invalido".to_owned())?;
+    if serializado.len() > 4 * 1024 * 1024 {
         return Err("entrada:manifest excede 4 MiB".to_owned());
+    }
+    let hash_calculado = blake3::hash(&serializado).to_hex().to_string();
+    if hash_calculado != pedido.manifest_hash.to_ascii_lowercase() {
+        return Err("entrada:manifest_hash nao corresponde ao manifesto".to_owned());
     }
     Ok(())
 }
@@ -162,6 +167,13 @@ mod testes {
     fn rejeita_hash_de_manifesto_invalido() {
         let mut valor = pedido();
         valor.manifest_hash = "xyz".to_owned();
+        assert!(validar_pedido(&valor).is_err());
+    }
+
+    #[test]
+    fn rejeita_hash_que_nao_corresponde_ao_manifesto() {
+        let mut valor = pedido();
+        valor.manifest_hash = "b".repeat(64);
         assert!(validar_pedido(&valor).is_err());
     }
 
