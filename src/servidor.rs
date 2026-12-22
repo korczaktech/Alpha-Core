@@ -19,7 +19,7 @@ use tracing_subscriber::EnvFilter;
 use crate::configuracao::Configuracao;
 use crate::eventos::{EventoRecebido, LimiteConsulta, NovaInscricao, NovoEvento, ResultadoOperacao, ResultadoPublicacao, ServicoEventos};
 use crate::gateway::{EstadoAplicacao, ler_cabecalho, validar_requisicao, versao_permitida};
-use crate::identidades::{NovaChavePublica, ResumoIdentidadesGovernanca, RevogacaoChave, RevogacaoToken, ServicoIdentidades, validar_identificador};
+use crate::identidades::{EnvelopeSementePrivada, NovaChavePublica, PerfilFundador, ResumoIdentidadesGovernanca, RevogacaoChave, RevogacaoToken, ServicoIdentidades, validar_identificador};
 use crate::modelos::{DadosToken, IdentidadeAutenticada, RespostaErro, RespostaGateway, RespostaSaude};
 use crate::seguranca::{PartesAssinatura, data_dentro_da_validade, montar_conteudo_assinado, validade_nonce};
 use crate::sincronizacao::{ConsultaDeltas, NovaInscricaoSincronizacao, NovoDelta, ResultadoConsultaDeltas, ResultadoPublicacaoDelta, ServicoSincronizacao};
@@ -152,6 +152,7 @@ fn construir_aplicacao_com_servicos(
         .max_age(std::time::Duration::from_secs(600));
 
     let rotas_identidade = Router::new()
+        .route("/api/v1/identidades/perfil-fundador", get(consultar_perfil_fundador))
         .route("/api/v1/identidades/login", post(autenticar_fundador))
         .route("/api/v1/identidades/recuperar-fundador", post(recuperar_acesso_fundador))
         .route_layer(middleware::from_fn_with_state(estado_publico.clone(), proteger_rotas_identidade))
@@ -184,6 +185,7 @@ struct RespostaChavePublicaServidor {
 struct PedidoRecuperacaoFundador {
     identificador_chave: String,
     chave_publica: String,
+    envelope_semente_privada: EnvelopeSementePrivada,
     sujeito_fundador: Option<String>,
 }
 #[derive(Debug, Deserialize)]
@@ -281,6 +283,26 @@ async fn proteger_rotas_identidade(State(estado): State<EstadoAplicacao>, requis
     }
 
     resposta
+}
+
+async fn consultar_perfil_fundador(
+    State(estado): State<EstadoAplicacao>,
+) -> Result<Json<PerfilFundador>, (StatusCode, Json<RespostaErro>)> {
+    let aplicativo = estado.configuracao.aplicativo_administrativo.clone();
+    let versao = estado
+        .configuracao
+        .versoes_aplicativos
+        .get(&aplicativo)
+        .and_then(|versoes| versoes.first())
+        .cloned()
+        .ok_or_else(|| resposta_evento(StatusCode::SERVICE_UNAVAILABLE, "aplicativo_sem_versao", "O aplicativo administrativo nao possui versao cadastrada"))?;
+    let servico = obter_identidades(&estado)?;
+    let perfil = servico
+        .consultar_perfil_fundador(&aplicativo, &versao)
+        .await
+        .map_err(erro_identidade)?
+        .ok_or_else(|| resposta_evento(StatusCode::NOT_FOUND, "perfil_fundador_nao_encontrado", "Nao existe uma chave ativa vinculada a um fundador"))?;
+    Ok(Json(perfil))
 }
 
 async fn autenticar_fundador(
@@ -639,6 +661,7 @@ async fn recuperar_acesso_fundador(
                 identificador: pedido.identificador_chave.clone(),
                 sujeito: Some(sujeito.clone()),
                 chave_publica: pedido.chave_publica,
+                envelope_semente_privada: Some(pedido.envelope_semente_privada),
             },
         )
         .await
