@@ -2005,7 +2005,8 @@ mod testes {
         let omega_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let omega_endereco = omega_listener.local_addr().unwrap();
         drop(omega_listener);
-        let omega_dados = tempfile::tempdir().unwrap();
+        let omega_dados = std::env::temp_dir().join(format!("omega-e2e-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&omega_dados).unwrap();
         let semente = [21_u8; 32];
         let chave_publica = STANDARD.encode(chave.verifying_key().to_bytes());
         let chaves_publicas = serde_json::json!({
@@ -2023,7 +2024,7 @@ mod testes {
             .env("OMEGA_PUBLIC_KEYS_JSON", chaves_publicas.to_string())
             .env("OMEGA_UPLOAD_LEASE_TTL_SECS", "30")
             .env("OMEGA_BIND", omega_endereco.to_string())
-            .env("OMEGA_DATA_DIR", omega_dados.path())
+            .env("OMEGA_DATA_DIR", &omega_dados)
             .stdout(Stdio::null())
             .stderr(Stdio::inherit())
             .spawn()
@@ -2117,6 +2118,29 @@ mod testes {
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
         assert!(callback_confirmado, "Callback real nao persistiu commit no MongoDB");
+        let diretorio_commits = omega_dados.join("commits");
+        let mut callback_entregue = false;
+        for _ in 0..100 {
+            for entrada in fs::read_dir(&diretorio_commits).unwrap().filter_map(Result::ok) {
+                let caminho = entrada.path();
+                if caminho.extension().and_then(|valor| valor.to_str()) != Some("json") {
+                    continue;
+                }
+                let documento: serde_json::Value =
+                    serde_json::from_slice(&fs::read(caminho).unwrap()).unwrap();
+                if documento["idempotency_key"] == idempotency_key
+                    && documento["callback_delivered"] == true
+                {
+                    callback_entregue = true;
+                    break;
+                }
+            }
+            if callback_entregue {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert!(callback_entregue, "Omega nao confirmou a entrega do callback");
 
         let referencia = serde_json::to_vec(&serde_json::json!({
             "account_id": "conta-omega-e2e",
@@ -2138,7 +2162,7 @@ mod testes {
         assert_eq!(remocao_status, 200, "{}", String::from_utf8_lossy(&remocao_body));
 
         tokio::time::sleep(Duration::from_secs(31)).await;
-        let diretorio_packs = omega_dados.path().join("storage/packs");
+        let diretorio_packs = omega_dados.join("storage/packs");
         let pack_path = fs::read_dir(&diretorio_packs)
             .unwrap()
             .filter_map(Result::ok)
@@ -2169,6 +2193,7 @@ mod testes {
         omega.wait().unwrap();
         alpha_servidor.abort();
         cliente.database(&banco_nome).drop().await.unwrap();
+        fs::remove_dir_all(&omega_dados).unwrap();
     }
 
     #[tokio::test]
