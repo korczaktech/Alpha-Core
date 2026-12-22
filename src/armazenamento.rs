@@ -91,7 +91,7 @@ impl ServicoArmazenamento {
     }
 }
 
-fn serializar_manifesto_canonico(manifest: &Value) -> Result<Vec<u8>, String> {
+pub(crate) fn serializar_manifesto_canonico(manifest: &Value) -> Result<Vec<u8>, String> {
     let canonical = canonicalizar_json(manifest);
     serde_json::to_vec(&canonical).map_err(|_| "entrada:manifest invalido".to_owned())
 }
