@@ -162,10 +162,6 @@ impl ServicoArmazenamento {
                 .map_err(|_| "Falha ao concluir migracao do historico Omega".to_owned())?;
         }
 
-        self.referencias
-            .delete_many(doc! {})
-            .await
-            .map_err(|_| "Falha ao preparar reconstrucao das referencias Omega".to_owned())?;
         let mut eventos = self
             .eventos
             .find(doc! {})
@@ -179,22 +175,34 @@ impl ServicoArmazenamento {
         {
             let account_id = evento.get_str("account_id").map_err(|_| "Evento Omega sem account_id".to_owned())?;
             let file_id = evento.get_str("file_id").map_err(|_| "Evento Omega sem file_id".to_owned())?;
-            let filtro = doc! { "account_id": account_id, "file_id": file_id };
+            let idempotency_key = evento.get_str("idempotency_key").unwrap_or("");
+            let timestamp = evento.get_i64("updated_at_unix")
+                .map_err(|_| "Evento Omega sem versao".to_owned())?;
+            let filtro = doc! {
+                "account_id": account_id,
+                "file_id": file_id,
+                "$or": [
+                    { "updated_at_unix": { "$lt": timestamp } },
+                    {
+                        "updated_at_unix": timestamp,
+                        "idempotency_key": { "$lte": idempotency_key }
+                    }
+                ]
+            };
             let atualizacao = doc! { "$set": {
                 "account_id": account_id,
                 "file_id": file_id,
-                "idempotency_key": evento.get_str("idempotency_key").unwrap_or(""),
+                "idempotency_key": idempotency_key,
                 "manifest_hash": evento.get_str("manifest_hash").unwrap_or(""),
                 "cas_ids": evento.get_array("cas_ids").cloned().unwrap_or_default(),
-                "updated_at_unix": evento.get_i64("updated_at_unix")
-                    .map_err(|_| "Evento Omega sem versao".to_owned())?,
+                "updated_at_unix": timestamp,
                 "deleted": evento.get_bool("deleted").unwrap_or(false)
             }};
-            self.referencias
-                .update_one(filtro, atualizacao)
-                .upsert(true)
-                .await
-                .map_err(|_| "Falha ao materializar historico de referencias Omega".to_owned())?;
+            match self.referencias.update_one(filtro, atualizacao).upsert(true).await {
+                Ok(_) => {}
+                Err(erro) if erro.to_string().contains("E11000") => {}
+                Err(_) => return Err("Falha ao materializar historico de referencias Omega".to_owned()),
+            }
         }
         Ok(())
     }
