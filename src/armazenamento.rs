@@ -196,7 +196,7 @@ impl ServicoArmazenamento {
         let mut cursor = self
             .referencias
             .find(filtro)
-            .projection(doc! { "_id": 0, "manifest.chunks.cas_id": 1 })
+            .projection(doc! { "_id": 0, "cas_ids": 1 })
             .await
             .map_err(|_| "Falha ao consultar referencias de armazenamento".to_owned())?;
         let mut referenciados = BTreeSet::new();
@@ -205,9 +205,9 @@ impl ServicoArmazenamento {
             .await
             .map_err(|_| "Falha ao percorrer referencias de armazenamento".to_owned())?
         {
-            if let Some(chunks) = documento.get_document("manifest").ok().and_then(|manifesto| manifesto.get_array("chunks").ok()) {
+            if let Ok(chunks) = documento.get_array("cas_ids") {
                 for chunk in chunks {
-                    if let Some(cas) = chunk.as_document().and_then(|valor| valor.get_str("cas_id").ok()) {
+                    if let Some(cas) = chunk.as_str() {
                         let normalizado = cas.to_ascii_lowercase();
                         if valores.iter().any(|solicitado| solicitado == &normalizado) {
                             referenciados.insert(normalizado);
