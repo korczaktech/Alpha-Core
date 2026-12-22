@@ -31,6 +31,13 @@ jobs:
         uses: actions/checkout@v7
         with:
           ref: main
+      - name: Checkout KZ-Vault for real Omega E2E
+        uses: actions/checkout@v7
+        with:
+          repository: korczaktech/KZ-Vault
+          ref: main
+          path: KZ-Vault
+
 
       - name: Check web console JavaScript syntax
         run: node --check website/app.js
@@ -51,6 +58,9 @@ jobs:
 
       - name: Run tests
         run: cargo test --workspace --all-targets --all-features
+      - name: Build real Omega server for end-to-end integration
+        run: cargo build --manifest-path KZ-Vault/Omega/Cargo.toml -p omega-server
+
 
       - name: Test Omega commit persistence in MongoDB
         env:
@@ -66,6 +76,12 @@ jobs:
         env:
           MONGODB_URI_TESTE: mongodb://127.0.0.1:27017
         run: cargo test armazenamento::testes_integracao::reconciliacao_reinsere_commit_antigo_antes_de_tombstone_recente -- --ignored
+
+      - name: Test real Omega to Alpha Core to MongoDB and physical packfile GC
+        env:
+          MONGODB_URI_TESTE: mongodb://127.0.0.1:27017
+          OMEGA_E2E_BINARY: ${{ github.workspace }}/KZ-Vault/Omega/target/debug/omega-server
+        run: cargo test servidor::testes::omega_end_to_end_real_com_alpha_mongodb_e_remocao_packfile -- --ignored
 
       - name: Test Omega callback through Alpha Core HTTP and MongoDB
         env:
