@@ -309,8 +309,12 @@ mod testes_integracao {
             "file_id": "arquivo-integracao",
             "file_name": "integracao.bin",
             "content_type": "application/octet-stream",
-            "size": 0,
-            "chunks": []
+            "size": 9,
+            "chunks": [{
+                "cas_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "offset": 0,
+                "length": 9
+            }]
         });
         let manifest_hash = blake3::hash(&serializar_manifesto_canonico(&manifest).unwrap()).to_hex().to_string();
         let pedido = PedidoCommitOmega {
@@ -327,6 +331,22 @@ mod testes_integracao {
         assert!(!primeiro.repetido);
         assert!(repetido.confirmado);
         assert!(repetido.repetido);
+        let referenciados = servico.verificar_referencias_lote(
+            "conta-integracao",
+            &[
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned(),
+                "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".to_owned(),
+            ],
+        ).await.unwrap();
+        assert_eq!(
+            referenciados,
+            vec!["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned()]
+        );
+        let outra_conta = servico.verificar_referencias_lote(
+            "conta-que-nao-existe",
+            &["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned()],
+        ).await.unwrap();
+        assert!(outra_conta.is_empty());
 
         let mut conflito = pedido;
         conflito.manifest = json!({
