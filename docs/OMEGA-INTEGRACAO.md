@@ -53,7 +53,7 @@ Antes de habilitar callbacks em producao, o administrador deve:
 1. Registrar no Alpha Core a chave publica Ed25519 correspondente a `ALPHA_CORE_SIGNING_SEED_BASE64`, no aplicativo `vault`, usando o identificador definido em `ALPHA_CORE_KEY_ID`.
 2. Permitir a versao informada por `ALPHA_CORE_VERSION`.
 3. Emitir um JWT de servico para o aplicativo `vault`, com o mesmo `chave_id`, emissor e audiencia do Alpha Core e permissoes `gateway:acessar` e `omega:commit:all`.
-4. Configurar no Omega `ALPHA_CORE_TOKEN`, `ALPHA_CORE_KEY_ID`, `ALPHA_CORE_SIGNING_SEED_BASE64`, `ALPHA_CORE_COMMIT_URL` e `OMEGA_JWT_SECRET`.
+4. Configurar no Omega `ALPHA_CORE_TOKEN`, `ALPHA_CORE_KEY_ID`, `ALPHA_CORE_SIGNING_SEED_BASE64`, `ALPHA_CORE_COMMIT_URL`, `ALPHA_CORE_INTROSPECTION_URL` e `OMEGA_PUBLIC_KEYS_JSON`.
 5. Manter a chave privada apenas no segredo do servico Omega; registrar somente a chave publica no Alpha Core.
 
 O JWT de servico e a chave privada nao devem ser reutilizados por clientes nem por outros aplicativos. A identidade possui autoridade para registrar commits de qualquer conta e deve ser tratada como credencial privilegiada.
@@ -101,3 +101,12 @@ db.configuracao_sistema.updateOne(
 ```
 
 Depois reinicie o Alpha Core para que a configuracao central seja carregada em memoria. Use o mesmo identificador `omega-server-01` em `ALPHA_CORE_KEY_ID` e na chamada de emissao do token.
+
+
+## Canonizacao do manifesto
+
+O campo `manifest_hash` e o BLAKE3 hexadecimal minusculo dos bytes JSON canonicos do manifesto. Omega e Alpha Core convertem o manifesto para uma arvore JSON, ordenam recursivamente as chaves de todos os objetos e preservam a ordem dos arrays antes de serializar sem espacos. O mesmo vetor de manifesto e testado nos dois repositorios. O hash nao deve ser calculado sobre a serializacao original de uma struct Rust, pois a ordem de campos pode diferir da ordem do objeto JSON recebido.
+
+## Validacao automatizada da persistencia
+
+A CI executa um teste de integracao contra um MongoDB descartavel. O teste cria a colecao e o indice unico, confirma a primeira gravacao, confirma a repeticao idempotente e rejeita a reutilizacao da mesma chave com manifesto diferente. O teste HTTP do Omega tambem envia um callback assinado a um receptor local de contrato, que valida a assinatura Ed25519 e o hash canonico recebido.
