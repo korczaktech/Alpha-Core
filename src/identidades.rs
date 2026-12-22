@@ -587,9 +587,13 @@ impl ServicoIdentidades {
             chave.semente_privada_cifrada,
             chave.semente_privada_iteracoes,
         ) {
-            (Some(algoritmo), Some(salt_base64), Some(nonce_base64), Some(cifrado_base64), Some(iteracoes)) => {
-                Some(EnvelopeSementePrivada { algoritmo, salt_base64, nonce_base64, cifrado_base64, iteracoes })
-            }
+            (Some(algoritmo), Some(salt_base64), Some(nonce_base64), Some(cifrado_base64), Some(iteracoes)) => Some(EnvelopeSementePrivada {
+                algoritmo,
+                salt_base64,
+                nonce_base64,
+                cifrado_base64,
+                iteracoes,
+            }),
             _ => None,
         };
         Ok(Some(PerfilFundador {
