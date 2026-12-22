@@ -74,11 +74,16 @@ impl ServicoArmazenamento {
         while let Some(documento) = cursor.try_next().await
             .map_err(|_| "Falha ao percorrer referencias de armazenamento".to_owned())?
         {
-            if let Ok(chunks) = documento.get_array("manifest.chunks") {
+            if let Some(chunks) = documento
+                .get_document("manifest")
+                .ok()
+                .and_then(|manifesto| manifesto.get_array("chunks").ok())
+            {
                 for chunk in chunks {
                     if let Some(cas) = chunk.as_document().and_then(|valor| valor.get_str("cas_id").ok()) {
-                        if valores.iter().any(|solicitado| solicitado == cas) {
-                            referenciados.insert(cas.to_owned());
+                        let normalizado = cas.to_ascii_lowercase();
+                        if valores.iter().any(|solicitado| solicitado == &normalizado) {
+                            referenciados.insert(normalizado);
                         }
                     }
                 }
