@@ -4,7 +4,7 @@
 
 `POST /api/v1/armazenamento/commits`
 
-A rota e protegida pelo middleware Gateway padrao. Requer:
+A rota e protegida pelo middleware Gateway padrao. O callback do servidor Omega usa assinatura Ed25519 V1, com a chave de idempotencia dentro do corpo JSON assinado. A assinatura V2 e usada pelo cliente navegador ao enviar commits ao Omega; ela vincula o cabecalho HTTP `Idempotency-Key` ao conteudo assinado e nao altera o protocolo de callback Omega → Alpha Core. Requer:
 
 - Aplicativo autenticado: `vault`.
 - Permissao geral: `gateway:acessar`.
@@ -60,7 +60,7 @@ O JWT de servico e a chave privada nao devem ser reutilizados por clientes nem p
 
 ## Testes
 
-A CI valida formatacao, lint e testes unitarios de validacao de envelope. A validacao operacional completa exige um JWT de servico real, uma chave publica registrada e uma chamada autenticada contra o Alpha Core conectado ao MongoDB de teste.
+A CI valida formatacao, lint e testes unitarios. Tambem executa um teste HTTP de integracao contra o Router real do Alpha Core e um MongoDB descartavel: o teste emite JWT de servico de teste, registra a chave publica no estado, assina o callback com Ed25519, atravessa o middleware de autenticacao/autorizacao, persiste o commit, repete a mesma chave e verifica conflito quando o manifesto muda. O teste de armazenamento separado valida persistencia e indice unico diretamente no MongoDB. A ativacao no ambiente implantado ainda exige credenciais e chave publica provisionadas para o servico real.
 
 
 ## Introspeccao de tokens de cliente
