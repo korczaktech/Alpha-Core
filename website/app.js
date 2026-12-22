@@ -149,12 +149,6 @@ async function loadAppDashboard(){
   state("Telemetria atualizada","ok");
  }catch(error){state("Falha na consulta privada","fail");$("#app-traffic").innerHTML='<div class="empty">'+esc(error.message)+'</div>'}
 }
-if(page==="app"){
- $("#workspace").innerHTML=appDashboard();
- connect();
- if(auth){(async()=>{try{await signed("/api/v1/privado/telemetria/saude",{});state("Fundador autenticado","ok");loadAppDashboard()}catch{state("Sessão inválida — faça login novamente","fail")}})()}
- $("#app-refresh").onclick=loadAppDashboard;
-}
 
 const render={overview,gateway,events,sync,telemetry,identity,governance,app:appDashboard};$("#workspace").innerHTML=(render[page]||overview)();all(".nav a").forEach(a=>a.classList.toggle("active",a.dataset.page===page));connect();
 async function run(path,body,target){try{const d=await signed(path,body);result(target,d);state("Operação concluída","ok");return d}catch(e){result(target,e.message);state("Consulta recusada","fail")}}
@@ -173,3 +167,9 @@ if(auth){
   if(page==="governance")loadGovernance();
  }catch(error){state("Sessão inválida — faça login novamente","fail");}})();
 }else state("Desconectado");
+
+if(page==="app"){
+ const atualizar=$("#app-refresh");
+ if(atualizar)atualizar.onclick=loadAppDashboard;
+ if(auth)loadAppDashboard();
+}
