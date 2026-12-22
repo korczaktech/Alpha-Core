@@ -1012,9 +1012,10 @@ async fn verificar_orfaos_omega(
     Json(pedido): Json<PedidoVerificacaoOrfaosOmega>,
 ) -> Result<Json<RespostaVerificacaoOrfaosOmega>, (StatusCode, Json<RespostaErro>)> {
     if identidade.aplicativo != "vault"
-        || !identidade.permissoes.iter().any(|permissao| {
-            permissao == "omega:gc:verify" || permissao == "admin:*"
-        })
+        || !identidade
+            .permissoes
+            .iter()
+            .any(|permissao| permissao == "omega:gc:verify" || permissao == "admin:*")
     {
         return Err(resposta_evento(
             StatusCode::FORBIDDEN,
@@ -1023,14 +1024,13 @@ async fn verificar_orfaos_omega(
         ));
     }
     let servico = obter_armazenamento(&estado)?;
-    let referenciados = servico
-        .verificar_referencias_lote(&pedido.account_id, &pedido.cas_ids)
-        .await
-        .map_err(|_| resposta_evento(
+    let referenciados = servico.verificar_referencias_lote(&pedido.account_id, &pedido.cas_ids).await.map_err(|_| {
+        resposta_evento(
             StatusCode::SERVICE_UNAVAILABLE,
             "verificacao_gc_indisponivel",
             "Nao foi possivel consultar as referencias logicas no MongoDB",
-        ))?;
+        )
+    })?;
     Ok(Json(RespostaVerificacaoOrfaosOmega {
         account_id: pedido.account_id,
         referenced_cas_ids: referenciados,
@@ -1846,11 +1846,7 @@ mod testes {
             sujeito: "omega-service".to_owned(),
             aplicativo: "vault".to_owned(),
             identificador_chave: "omega-http-test-key".to_owned(),
-            permissoes: vec![
-                "gateway:acessar".to_owned(),
-                "omega:commit:all".to_owned(),
-                "omega:gc:verify".to_owned(),
-            ],
+            permissoes: vec!["gateway:acessar".to_owned(), "omega:commit:all".to_owned(), "omega:gc:verify".to_owned()],
             expira_em: agora + 300,
             emissor: "korczaktech".to_owned(),
             audiencia: "alpha-core".to_owned(),
@@ -1905,7 +1901,8 @@ mod testes {
             let corpo = serde_json::to_vec(&json!({
                 "account_id": "conta-http-integracao",
                 "cas_ids": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]
-            })).unwrap();
+            }))
+            .unwrap();
             let data = agora.to_string();
             let caminho = "/api/v1/armazenamento/gc/verify-orphans";
             let conteudo = montar_conteudo_assinado(
@@ -1962,9 +1959,7 @@ mod testes {
         assert_eq!(primeira_json["confirmado"], true);
         assert_eq!(primeira_json["repetido"], false);
 
-        let verificacao_gc = aplicacao.clone()
-            .oneshot(criar_requisicao_gc("omega-gc-http-nonce-000001"))
-            .await.unwrap();
+        let verificacao_gc = aplicacao.clone().oneshot(criar_requisicao_gc("omega-gc-http-nonce-000001")).await.unwrap();
         assert_eq!(verificacao_gc.status(), StatusCode::OK);
         let verificacao_body = to_bytes(verificacao_gc.into_body(), 64 * 1024).await.unwrap();
         let verificacao_json: Value = serde_json::from_slice(&verificacao_body).unwrap();
