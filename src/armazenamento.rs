@@ -390,8 +390,7 @@ impl ServicoArmazenamento {
             let filtro = doc! {
                 "account_id": account_id,
                 "file_id": file_id,
-                "generation_id": &generation_id,
-                "sequence": { "$lt": sequence }
+                "generation_id": &generation_id
             };
             let atualizacao = doc! { "$set": {
                 "account_id": account_id,
