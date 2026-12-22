@@ -85,6 +85,14 @@ impl ServicoArmazenamento {
             .create_index(indice_referencias)
             .await
             .map_err(|erro| format!("Falha ao preparar referencias logicas por geracao Omega: {erro}"))?;
+        let indice_busca_geracao = IndexModel::builder()
+            .keys(doc! { "generation_id": 1 })
+            .options(IndexOptions::builder().name("omega_referencia_geracao".to_owned()).build())
+            .build();
+        referencias
+            .create_index(indice_busca_geracao)
+            .await
+            .map_err(|erro| format!("Falha ao preparar indice de geracao ativa Omega: {erro}"))?;
         let servico = Arc::new(Self {
             commits,
             referencias,
