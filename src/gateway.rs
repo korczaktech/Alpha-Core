@@ -540,6 +540,7 @@ async fn validar_requisicao_interna(State(estado): State<EstadoAplicacao>, requi
         sujeito: dados_token.sujeito,
         aplicativo,
         versao,
+        identificador_chave,
         permissoes: dados_token.permissoes,
         plano: dados_token.plano,
     });
