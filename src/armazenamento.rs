@@ -227,8 +227,15 @@ impl ServicoArmazenamento {
             .await
             .map_err(|_| "Falha ao verificar sequencias temporarias Omega".to_owned())?
             > 0;
+        let reordenacao_pendente = self
+            .referencias_meta
+            .find_one(doc! { "_id": "eventos_v1" })
+            .await
+            .map_err(|_| "Falha ao consultar estado da reordenacao Omega".to_owned())?
+            .and_then(|documento| documento.get_bool("reordering").ok())
+            .unwrap_or(false);
         let mut commits_pendentes = self.commits.find(doc! {}).await.map_err(|_| "Falha ao reconciliar commits Omega".to_owned())?;
-        let mut houve_reconciliacao = sequencias_temporarias;
+        let mut houve_reconciliacao = sequencias_temporarias || reordenacao_pendente;
         while let Some(documento) = commits_pendentes
             .try_next()
             .await
@@ -411,7 +418,8 @@ impl ServicoArmazenamento {
                 doc! { "$set": {
                     "event_count": event_count,
                     "last_sequence": last_sequence,
-                    "rolling_hash": rolling_hash
+                    "rolling_hash": rolling_hash,
+                    "reordering": false
                 }},
             )
             .await
@@ -457,6 +465,13 @@ impl ServicoArmazenamento {
     async fn reordenar_eventos_por_tempo(&self) -> Result<(), String> {
         use futures_util::TryStreamExt;
 
+        self.referencias_meta
+            .update_one(
+                doc! { "_id": "eventos_v1" },
+                doc! { "$set": { "reordering": true } },
+            )
+            .await
+            .map_err(|_| "Falha ao marcar reordenacao historica Omega".to_owned())?;
         let mut cursor = self
             .eventos
             .find(doc! {})

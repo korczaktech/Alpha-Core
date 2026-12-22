@@ -2024,11 +2024,11 @@ mod testes {
 
         let mut omega_pronto = false;
         for _ in 0..100 {
-            if let Ok((status, _)) = requisicao_http_omega(omega_endereco, "GET", "/health", b"", "application/json", &token, "omega-e2e-key", &chave, None) {
-                if status == 200 {
-                    omega_pronto = true;
-                    break;
-                }
+            if let Ok((status, _)) = requisicao_http_omega(omega_endereco, "GET", "/health", b"", "application/json", &token, "omega-e2e-key", &chave, None)
+                && status == 200
+            {
+                omega_pronto = true;
+                break;
             }
             if omega.try_wait().unwrap().is_some() {
                 break;
@@ -2055,6 +2055,9 @@ mod testes {
         )
         .unwrap();
         assert_eq!(upload_status, 201, "{}", String::from_utf8_lossy(&upload_body));
+        let upload_json: serde_json::Value = serde_json::from_slice(&upload_body).unwrap();
+        let lease_id = upload_json["lease_id"].as_str().unwrap().to_owned();
+        let lease_expira_em = upload_json["lease_expires_at_unix"].as_u64().unwrap();
 
         let idempotency_key = "omega-e2e-commit-00000001";
         let manifesto = serde_json::json!({
@@ -2141,6 +2144,8 @@ mod testes {
         assert_eq!(remocao_status, 200, "{}", String::from_utf8_lossy(&remocao_body));
 
         tokio::time::sleep(Duration::from_secs(31)).await;
+        let agora_gc = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+        assert!(lease_expira_em <= agora_gc, "Lease transitória ainda não expirou");
         let diretorio_packs = omega_dados.join("storage/packs");
         let pack_path = fs::read_dir(&diretorio_packs)
             .unwrap()
@@ -2166,6 +2171,10 @@ mod testes {
         .unwrap();
         assert_eq!(gc_status, 200, "{}", String::from_utf8_lossy(&gc_resposta));
         assert!(!pack_path.exists(), "GC nao removeu fisicamente o packfile");
+        assert!(
+            !omega_dados.join("leases").join(format!("{lease_id}.json")).exists(),
+            "Lease expirada permaneceu persistida apos o ciclo de GC"
+        );
 
         omega.kill().unwrap();
         omega.wait().unwrap();
