@@ -119,16 +119,20 @@ db.configuracao_sistema.updateOne(
   { _id: "principal" },
   {
     $set: {
-      "chaves_aplicativos.vault.omega-server-01": "<CHAVE_PUBLICA_ED25519_BASE64>"
+      "chaves_aplicativos.vault.<IDENTIFICADOR_CHAVE>": "<CHAVE_PUBLICA_ED25519_BASE64>"
     },
     $addToSet: {
-      "versoes_aplicativos.vault": "1.0.0"
+      "versoes_aplicativos.vault": "0.1.0"
     }
   }
 )
 ```
 
-Depois reinicie o Alpha Core para que a configuracao central seja carregada em memoria. Use o mesmo identificador `omega-server-01` em `ALPHA_CORE_KEY_ID` e na chamada de emissao do token.
+Depois reinicie o Alpha Core para que a configuracao central seja carregada em memoria. Use o mesmo valor de `<IDENTIFICADOR_CHAVE>` em `identidades_chaves.identificador`, `chaves_aplicativos.vault.<IDENTIFICADOR_CHAVE>`, `ALPHA_CORE_KEY_ID` e na chamada de emissao do token. A versao inicial do Vault e `0.1.0` e deve constar em `versoes_aplicativos.vault`.
+
+A chave de servico do Omega precisa estar registrada nos dois locais usados pelo Alpha Core: em `identidades_chaves` (para validar a assinatura e controlar revogacao) e em `configuracao_sistema.chaves_aplicativos.vault` (para emitir o JWT de servico). Os dois registros devem conter o mesmo aplicativo, identificador e chave publica. O documento de identidade usa os campos `aplicativo`, `identificador`, `chave_publica`, `estado: "ativa"`, `criada_em`, `revogada_em` e `motivo_revogacao`; `_id` deve ser uma string estavel, por exemplo `vault:<IDENTIFICADOR_CHAVE>`. Nao use os aliases `app_id`, `key_id` ou `public_key` nesse documento, pois nao correspondem ao struct Rust atual.
+
+A semente privada correspondente deve existir somente no segredo `ALPHA_CORE_SIGNING_SEED_BASE64` do servico Omega. Nao reutilize a semente de um cliente web nem a exponha no MongoDB ou no repositorio.
 
 
 ## Canonizacao do manifesto
