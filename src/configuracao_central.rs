@@ -118,4 +118,3 @@ pub async fn carregar_ou_migrar(cliente: &Client, configuracao: &mut Configuraca
 
     Ok(())
 }
-
