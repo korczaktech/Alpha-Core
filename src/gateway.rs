@@ -478,10 +478,12 @@ async fn validar_requisicao_interna(State(estado): State<EstadoAplicacao>, requi
         }
     };
 
-    let assinatura_valida = if let Some(identidades) = &estado.identidades {
-        identidades
-            .validar_assinatura(&aplicativo, &identificador_chave, &assinatura, &conteudo_assinado)
-            .await
+    let assinatura_valida = if aplicativo == estado.configuracao.aplicativo_administrativo {
+        if let Some(identidades) = &estado.identidades {
+            identidades.validar_assinatura(&aplicativo, &identificador_chave, &assinatura, &conteudo_assinado).await
+        } else {
+            validar_assinatura(&estado.configuracao, &aplicativo, &identificador_chave, &assinatura, &conteudo_assinado)
+        }
     } else {
         validar_assinatura(&estado.configuracao, &aplicativo, &identificador_chave, &assinatura, &conteudo_assinado)
     };
