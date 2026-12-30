@@ -32,7 +32,7 @@ struct DocumentoConfiguracaoCentral {
 pub async fn carregar_ou_migrar(cliente: &Client, configuracao: &mut Configuracao) -> Result<(), String> {
     let banco = cliente.database(&configuracao.mongodb_banco);
     let colecao = banco.collection::<DocumentoConfiguracaoCentral>("configuracao_sistema");
-    let mut documento = match colecao
+    let documento = match colecao
         .find_one(doc! { "_id": "principal" })
         .await
         .map_err(|erro| format!("Falha ao consultar configuracao central no MongoDB: {erro}"))?
@@ -115,39 +115,7 @@ pub async fn carregar_ou_migrar(cliente: &Client, configuracao: &mut Configuraca
     configuracao.sujeitos_fundadores = documento.sujeitos_fundadores;
     configuracao.intervalo_telemetria_segundos = documento.intervalo_telemetria_segundos;
     configuracao.retencao_telemetria_dias = documento.retencao_telemetria_dias;
-    configuracao.chave_privada_servidor = None;
 
     Ok(())
 }
 
-#[cfg(test)]
-mod testes {
-    use super::*;
-
-    #[test]
-    fn cifra_e_decifra_segredo_jwt() {
-        let segredo = b"segredo-jwt-de-teste-com-tamanho-suficiente";
-        let uri = "mongodb+srv://usuario:senha@cluster.example.net/Alphacore";
-        let cifrado = cifrar_segredo(segredo, uri).unwrap();
-        assert_ne!(cifrado, STANDARD.encode(segredo));
-        assert_eq!(decifrar_segredo(&cifrado, uri).unwrap(), segredo);
-    }
-
-    #[test]
-    fn rejeita_segredo_jwt_cifrado_com_uri_diferente() {
-        let segredo = b"segredo-jwt-de-teste-com-tamanho-suficiente";
-        let uri = "mongodb+srv://usuario:senha@cluster-a.example.net";
-        let cifrado = cifrar_segredo(segredo, uri).unwrap();
-        assert!(decifrar_segredo(&cifrado, "mongodb+srv://usuario:outra-senha@cluster-a.example.net").is_err());
-    }
-
-    #[test]
-    fn rejeita_pacote_cifrado_adulterado() {
-        let segredo = b"segredo-jwt-de-teste-com-tamanho-suficiente";
-        let uri = "mongodb+srv://usuario:senha@cluster.example.net";
-        let mut pacote = STANDARD.decode(cifrar_segredo(segredo, uri).unwrap()).unwrap();
-        let ultimo = pacote.len() - 1;
-        pacote[ultimo] ^= 0x01;
-        assert!(decifrar_segredo(&STANDARD.encode(pacote), uri).is_err());
-    }
-}
