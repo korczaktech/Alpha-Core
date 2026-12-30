@@ -76,13 +76,13 @@ impl Configuracao {
 
 fn carregar_segredo_token() -> Result<Vec<u8>, String> {
     let codificado = ler_obrigatoria("SEGREDO_JWT")?;
-    let segredo = STANDARD.decode(codificado).map_err(|_| "SEGREDO_JWT precisa estar em Base64 valido".to_owned())?;
+    let segredo = STANDARD.decode(codificado.as_bytes()).map_err(|_| "SEGREDO_JWT precisa estar em Base64 valido".to_owned())?;
     if segredo.len() < 32 { return Err("SEGREDO_JWT precisa possuir ao menos 32 bytes".to_owned()); }
     Ok(segredo)
 }
 fn carregar_semente_privada_servidor() -> Result<[u8; 32], String> {
     let codificada = ler_obrigatoria("CHAVE_PRIVADA")?;
-    let bytes = STANDARD.decode(codificada).map_err(|_| "CHAVE_PRIVADA precisa estar em Base64 valido".to_owned())?;
+    let bytes = STANDARD.decode(codificada.as_bytes()).map_err(|_| "CHAVE_PRIVADA precisa estar em Base64 valido".to_owned())?;
     let semente: [u8; 32] = bytes.try_into().map_err(|_| "CHAVE_PRIVADA precisa conter exatamente 32 bytes".to_owned())?;
     let chave = SigningKey::from_bytes(&semente);
     let identificador = hex::encode(&Sha256::digest(chave.verifying_key().to_bytes())[..8]);
