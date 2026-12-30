@@ -90,9 +90,7 @@ fn carregar_semente_privada_servidor() -> Result<[u8; 32], String> {
     let bytes = STANDARD
         .decode(codificada.as_bytes())
         .map_err(|_| "CHAVE_PRIVADA precisa estar em Base64 valido".to_owned())?;
-    let semente: [u8; 32] = bytes
-        .try_into()
-        .map_err(|_| "CHAVE_PRIVADA precisa conter exatamente 32 bytes".to_owned())?;
+    let semente: [u8; 32] = bytes.try_into().map_err(|_| "CHAVE_PRIVADA precisa conter exatamente 32 bytes".to_owned())?;
     let chave = SigningKey::from_bytes(&semente);
     let identificador = hex::encode(&Sha256::digest(chave.verifying_key().to_bytes())[..8]);
     if identificador != "fe438682422b8103" {
@@ -128,23 +126,13 @@ fn carregar_versoes_aplicativos() -> HashMap<String, Vec<String>> {
 fn carregar_chaves_aplicativos() -> Result<HashMap<String, HashMap<String, VerifyingKey>>, String> {
     let registros = [
         ("alpha-admin", "admin-web-01", "i20VKtEX8u70+vre3NrUVuz+v5r2OHOEnWulyGeREv4="),
-        (
-            "vault",
-            "8ddff5b3-8196-49e1-919f-9d3eee593cd1",
-            "MAfZBgXRMqC9qWr24hNDUdq6ktkuJ1rfMoDUZEaj5ek=",
-        ),
-        (
-            "vault",
-            "37cae30c-d11c-41d2-9d54-18ac270ea6ac",
-            "sAc/+p5Vz2g+EwVyubRjP1baMXnJZtgdHjOJ5JGQRxk=",
-        ),
+        ("vault", "8ddff5b3-8196-49e1-919f-9d3eee593cd1", "MAfZBgXRMqC9qWr24hNDUdq6ktkuJ1rfMoDUZEaj5ek="),
+        ("vault", "37cae30c-d11c-41d2-9d54-18ac270ea6ac", "sAc/+p5Vz2g+EwVyubRjP1baMXnJZtgdHjOJ5JGQRxk="),
         ("alpha-core", "fe438682422b8103", "lwiqziV7/1ggOiPVjTo5qSZ03ZozBRrrfnjq0/rUM18="),
     ];
     let mut apps: HashMap<String, HashMap<String, VerifyingKey>> = HashMap::new();
     for (app, id, encoded) in registros {
-        let bytes = STANDARD
-            .decode(encoded)
-            .map_err(|_| format!("Chave publica compilada invalida: {app}/{id}"))?;
+        let bytes = STANDARD.decode(encoded).map_err(|_| format!("Chave publica compilada invalida: {app}/{id}"))?;
         let bytes: [u8; 32] = bytes
             .try_into()
             .map_err(|_| format!("Tamanho de chave publica compilada invalido: {app}/{id}"))?;
