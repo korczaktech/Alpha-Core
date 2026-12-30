@@ -104,6 +104,8 @@ O segredo HS256 permanece somente no Alpha Core. Omega nao recebe nem armazena e
 - `gateway:acessar`
 - `omega:commit:all`
 - `omega:auth:validate`
+- `omega:gc:verify`
+- `omega:references:manage`
 
 A chave publica do servico deve estar previamente registrada no documento `configuracao_sistema` (`_id: "principal"`) nos campos `chaves_aplicativos.vault` e `versoes_aplicativos.vault`. A chave privada correspondente fica somente no ambiente do Omega. O endpoint retorna o JWT uma unica vez; ele nao persiste o valor bruto no MongoDB.
 
@@ -112,7 +114,7 @@ O token e privilegiado porque pode registrar commits de qualquer conta e consult
 
 ### Registro da chave publica no MongoDB
 
-No banco `KOS`, colecao `configuracao_sistema`, documento `_id: "principal"`, adicione a chave publica e a versao sem sobrescrever as demais versoes:
+No banco definido por `MONGODB_BANCO` (atualmente `Alphacore` na implantacao de producao), colecao `configuracao_sistema`, documento `_id: "principal"`, adicione a chave publica e a versao sem sobrescrever as demais versoes:
 
 ```javascript
 db.configuracao_sistema.updateOne(
@@ -128,7 +130,7 @@ db.configuracao_sistema.updateOne(
 )
 ```
 
-Depois reinicie o Alpha Core para que a configuracao central seja carregada em memoria. Use o mesmo valor de `<IDENTIFICADOR_CHAVE>` em `identidades_chaves.identificador`, `chaves_aplicativos.vault.<IDENTIFICADOR_CHAVE>`, `ALPHA_CORE_KEY_ID` e na chamada de emissao do token. A versao inicial do Vault e `0.1.0` e deve constar em `versoes_aplicativos.vault`.
+Depois reinicie o Alpha Core para que a configuracao central seja carregada em memoria. Em producao, o nome do banco vem de `MONGODB_BANCO`; nao presuma `KOS`. Use o mesmo valor de `<IDENTIFICADOR_CHAVE>` em `identidades_chaves.identificador`, `chaves_aplicativos.vault.<IDENTIFICADOR_CHAVE>`, `ALPHA_CORE_KEY_ID` e na chamada de emissao do token. A versao inicial do Vault e `0.1.0` e deve constar em `versoes_aplicativos.vault`.
 
 A chave de servico do Omega precisa estar registrada nos dois locais usados pelo Alpha Core: em `identidades_chaves` (para validar a assinatura e controlar revogacao) e em `configuracao_sistema.chaves_aplicativos.vault` (para emitir o JWT de servico). Os dois registros devem conter o mesmo aplicativo, identificador e chave publica. O documento de identidade usa os campos `aplicativo`, `identificador`, `chave_publica`, `estado: "ativa"`, `criada_em`, `revogada_em` e `motivo_revogacao`; `_id` deve ser uma string estavel, por exemplo `vault:<IDENTIFICADOR_CHAVE>`. Nao use os aliases `app_id`, `key_id` ou `public_key` nesse documento, pois nao correspondem ao struct Rust atual.
 
