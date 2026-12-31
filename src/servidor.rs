@@ -877,7 +877,7 @@ async fn emitir_token_servico_omega(
     Json(pedido): Json<PedidoTokenServicoOmega>,
 ) -> Result<Json<RespostaTokenServicoOmega>, (StatusCode, Json<RespostaErro>)> {
     validar_acesso_fundador_com_permissao(&estado, &identidade, "identidade:gerenciar")?;
-    confirmar_fundador_no_mongodb(&estado, &identidade).await?;
+    confirmar_fundador_configurado(&estado, &identidade)?;
 
     let aplicativo = "vault";
     let chave = pedido.identificador_chave.trim();
@@ -1136,7 +1136,7 @@ async fn registrar_chave_identidade(
     Json(pedido): Json<NovaChavePublica>,
 ) -> Result<Json<ResultadoOperacao>, (StatusCode, Json<RespostaErro>)> {
     validar_acesso_fundador_com_permissao(&estado, &identidade, "identidade:gerenciar")?;
-    confirmar_fundador_no_mongodb(&estado, &identidade).await?;
+    confirmar_fundador_configurado(&estado, &identidade)?;
     let servico = obter_identidades(&estado)?;
     let alvo = format!("{}:{}", pedido.aplicativo, pedido.identificador);
     servico.registrar_chave(&estado.configuracao, pedido).await.map_err(erro_identidade)?;
@@ -1152,7 +1152,7 @@ async fn registrar_semente_fundador(
     Json(envelope): Json<EnvelopeSementePrivada>,
 ) -> Result<Json<ResultadoOperacao>, (StatusCode, Json<RespostaErro>)> {
     validar_acesso_fundador_com_permissao(&estado, &identidade, "identidade:gerenciar")?;
-    confirmar_fundador_no_mongodb(&estado, &identidade).await?;
+    confirmar_fundador_configurado(&estado, &identidade)?;
     let servico = obter_identidades(&estado)?;
     let concluido = servico
         .registrar_semente_fundador(&identidade.aplicativo, &identidade.identificador_chave, &identidade.sujeito, &envelope)
@@ -1184,7 +1184,7 @@ async fn revogar_chave_identidade(
     Json(pedido): Json<RevogacaoChave>,
 ) -> Result<Json<ResultadoOperacao>, (StatusCode, Json<RespostaErro>)> {
     validar_acesso_fundador_com_permissao(&estado, &identidade, "identidade:gerenciar")?;
-    confirmar_fundador_no_mongodb(&estado, &identidade).await?;
+    confirmar_fundador_configurado(&estado, &identidade)?;
     let servico = obter_identidades(&estado)?;
     let alvo = format!("{}:{}", pedido.aplicativo, pedido.identificador);
     let concluido = servico.revogar_chave(pedido).await.map_err(erro_identidade)?;
@@ -1212,7 +1212,7 @@ async fn consultar_chaves_identidade(
     Json(pedido): Json<ConsultaChavesIdentidade>,
 ) -> Result<Json<Vec<crate::identidades::ChavePublicaRegistrada>>, (StatusCode, Json<RespostaErro>)> {
     validar_acesso_fundador_com_permissao(&estado, &identidade, "identidade:gerenciar")?;
-    confirmar_fundador_no_mongodb(&estado, &identidade).await?;
+    confirmar_fundador_configurado(&estado, &identidade)?;
     let servico = obter_identidades(&estado)?;
     servico.consultar_chaves(&pedido.aplicativo).await.map(Json).map_err(erro_identidade)
 }
@@ -1223,7 +1223,7 @@ async fn revogar_token_identidade(
     Json(pedido): Json<RevogacaoToken>,
 ) -> Result<Json<ResultadoOperacao>, (StatusCode, Json<RespostaErro>)> {
     validar_acesso_fundador_com_permissao(&estado, &identidade, "identidade:gerenciar")?;
-    confirmar_fundador_no_mongodb(&estado, &identidade).await?;
+    confirmar_fundador_configurado(&estado, &identidade)?;
     let servico = obter_identidades(&estado)?;
     let alvo = pedido.identificador_token.clone();
     servico.revogar_token(pedido).await.map_err(erro_identidade)?;
@@ -1260,7 +1260,7 @@ async fn consultar_telemetria(
     Json(consulta): Json<ConsultaTelemetria>,
 ) -> Result<Json<Vec<ResumoTelemetria>>, (StatusCode, Json<RespostaErro>)> {
     validar_acesso_fundador(&estado, &identidade)?;
-    confirmar_fundador_no_mongodb(&estado, &identidade).await?;
+    confirmar_fundador_configurado(&estado, &identidade)?;
     let servico = obter_telemetria(&estado)?;
     servico
         .consultar_resumos(consulta.limite.unwrap_or(60))
@@ -1275,7 +1275,7 @@ async fn consultar_saude_privada(
     Json(_consulta): Json<ConsultaTelemetria>,
 ) -> Result<Json<SaudePrivada>, (StatusCode, Json<RespostaErro>)> {
     validar_acesso_fundador(&estado, &identidade)?;
-    confirmar_fundador_no_mongodb(&estado, &identidade).await?;
+    confirmar_fundador_configurado(&estado, &identidade)?;
     let servico = obter_telemetria(&estado)?;
     servico
         .consultar_saude(VERSAO_SERVICO, &estado.configuracao.versoes_aplicativos)
@@ -1290,7 +1290,7 @@ async fn consultar_auditoria(
     Json(consulta): Json<ConsultaTelemetria>,
 ) -> Result<Json<Vec<RegistroAuditoriaAgregada>>, (StatusCode, Json<RespostaErro>)> {
     validar_acesso_fundador(&estado, &identidade)?;
-    confirmar_fundador_no_mongodb(&estado, &identidade).await?;
+    confirmar_fundador_configurado(&estado, &identidade)?;
     let servico = obter_telemetria(&estado)?;
     servico
         .consultar_auditoria(consulta.limite.unwrap_or(60))
@@ -1304,7 +1304,7 @@ async fn consultar_governanca(
     Extension(identidade): Extension<IdentidadeAutenticada>,
 ) -> Result<Json<RespostaGovernanca>, (StatusCode, Json<RespostaErro>)> {
     validar_acesso_fundador_com_permissao(&estado, &identidade, "governanca:ler")?;
-    confirmar_fundador_no_mongodb(&estado, &identidade).await?;
+    confirmar_fundador_configurado(&estado, &identidade)?;
 
     let identidades = obter_identidades(&estado)?.resumo_governanca().await.map_err(erro_identidade)?;
 
@@ -1395,7 +1395,7 @@ fn validar_acesso_fundador_com_permissoes(
     }
 }
 
-async fn confirmar_fundador_no_mongodb(estado: &EstadoAplicacao, identidade: &IdentidadeAutenticada) -> Result<(), (StatusCode, Json<RespostaErro>)> {
+fn confirmar_fundador_configurado(estado: &EstadoAplicacao, identidade: &IdentidadeAutenticada) -> Result<(), (StatusCode, Json<RespostaErro>)> {
     // Para o alpha-admin, o vínculo é comprovado pela assinatura Ed25519 validada no login
     // e pelo JWT HS256. A lista local, quando configurada, restringe os sujeitos aceitos.
     if identidade.aplicativo != estado.configuracao.aplicativo_administrativo
