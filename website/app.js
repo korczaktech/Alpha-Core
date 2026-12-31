@@ -35,57 +35,22 @@ async function pub(path){const r=await fetch(base+path,{cache:"no-store"});const
 function metric(a,b,c=""){return '<div class="metric"><label>'+a+'</label><strong>'+b+'</strong><small>'+c+'</small></div>'}function table(head,rows,empty="Nenhum registro retornado."){if(!rows?.length)return '<div class="empty">'+empty+'</div>';return '<div class="table-wrap"><table><thead><tr>'+head.map(x=>'<th>'+x+'</th>').join("")+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(x=>'<td>'+x+'</td>').join("")+'</tr>').join("")+'</tbody></table></div>'}
 function connect(){
  const e=$("#connection-form");
- e.innerHTML='<div class="section-head"><h2>Login administrativo</h2><p>Identidade e chave pública carregadas do MongoDB. A semente privada cifrada é desbloqueada localmente.</p></div><form id="auth-form" class="panel panel-pad"><div class="form-grid"><div class="field"><label>URL da API</label><input name="api" type="url" value="'+esc(auth?.api||API)+'" required></div><div class="field"><label>Aplicativo</label><input name="app" value="'+esc(auth?.app||"alpha-admin")+'" readonly required></div><div class="field"><label>Versão cadastrada</label><input name="version" value="'+esc(auth?.version||"")+'" readonly required></div><div class="field"><label>Identificador da chave</label><input name="keyId" value="'+esc(auth?.keyId||"")+'" readonly required></div><div class="field full"><label>Senha para desbloquear a semente privada</label><input name="vaultPassword" type="password" autocomplete="current-password" required><span class="help">A senha é usada somente neste navegador e não é enviada à API.</span></div></div><div class="form-actions"><button class="button" id="login-button" type="submit">Entrar no console</button><button class="button secondary" type="button" id="clear-auth">Desconectar e apagar chave local</button><span id="auth-msg" class="help" role="status"></span></div></form>';
+ e.innerHTML='<div class="section-head"><h2>Login administrativo</h2><p>Autenticação Ed25519 local. A chave privada já provisionada neste navegador é usada diretamente; o login não consulta o MongoDB.</p></div><form id="auth-form" class="panel panel-pad"><div class="form-grid"><div class="field"><label>URL da API</label><input name="api" type="url" value="'+esc(auth?.api||API)+'" required></div><div class="field"><label>Aplicativo</label><input name="app" value="'+esc(auth?.app||"alpha-admin")+'" readonly required></div><div class="field"><label>Versão</label><input name="version" value="'+esc(auth?.version||"1.0.0")+'" readonly required></div><div class="field"><label>Identificador da chave</label><input name="keyId" value="'+esc(auth?.keyId||"admin-web-01")+'" readonly required></div></div><div class="form-actions"><button class="button" id="login-button" type="submit">Entrar no console</button><button class="button secondary" type="button" id="clear-auth">Desconectar</button><span id="auth-msg" class="help" role="status"></span></div></form>';
  const authForm=$("#auth-form");
- const preencherPerfil=perfil=>{
-  if(!perfil)return;
-  if(perfil.url_api_publica){
-   authForm.elements.namedItem("api").value=perfil.url_api_publica;
-   base=perfil.url_api_publica.replace(/\/$/,"");
-  }
-  authForm.elements.namedItem("app").value=perfil.aplicativo;
-  authForm.elements.namedItem("version").value=perfil.versao_aplicativo;
-  authForm.elements.namedItem("keyId").value=perfil.identificador_chave;
- };
- const obterPerfil=async()=>{
-  base=authForm.elements.namedItem("api").value.trim().replace(/\/$/,"");
-  const perfil=await carregarPerfilFundador();
-  if(perfil)preencherPerfil(perfil);
-  return perfil;
- };
- obterPerfil().then(perfil=>{
-  const message=$("#auth-msg");
-  if(perfil){
-   message.textContent=perfil.semente_privada_cifrada?"Identidade e semente cifrada carregadas do MongoDB.":"Semente privada cifrada não cadastrada para esta identidade. Login indisponível.";
-  }else{
-   message.textContent="Identidade do fundador não encontrada no MongoDB. Login indisponível.";
-  }
- }).catch(error=>{$("#auth-msg").textContent="Não foi possível carregar o perfil do MongoDB: "+error.message;});
+ $("#auth-msg").textContent="Aguardando autenticação com a chave privada local.";
  authForm.onsubmit=async event=>{
   event.preventDefault();
   const form=event.currentTarget,button=$("#login-button"),message=$("#auth-msg");
   const candidate=Object.fromEntries(new FormData(form));
   candidate.api=candidate.api.trim().replace(/\/$/,"");
-  const senha=candidate.vaultPassword||"";
-  delete candidate.vaultPassword;
   const previousAuth=auth,previousBase=base;
   auth=candidate;base=candidate.api;
-  button.disabled=true;message.textContent="Carregando identidade e desbloqueando a semente cifrada...";
+  button.disabled=true;message.textContent="Validando chave privada local e assinatura Ed25519...";
   try{
-   const perfil=await obterPerfil();
-   if(!perfil)throw Error("O registro do fundador não foi encontrado no MongoDB.");
-   if(!perfil.semente_privada_cifrada)throw Error("A semente privada cifrada não está cadastrada no MongoDB.");
-   candidate.api=perfil.url_api_publica||candidate.api;
-   candidate.app=perfil.aplicativo;candidate.version=perfil.versao_aplicativo;candidate.keyId=perfil.identificador_chave;
-   base=candidate.api.replace(/\/$/,"");
-   auth=candidate;
-   const seed=await decifrarSementePrivada(perfil.semente_privada_cifrada,senha);
-   const privada=await validarParEd25519(seed,perfil.chave_publica);
-   await guardarChavePrivada(privada);
+   if(!await carregarChavePrivada())throw Error("Nenhuma chave privada local encontrada. É necessário provisionar a chave neste navegador antes do login.");
    const data=await loginAssinado({});
-   auth={...candidate,token:data.jwt_administrativo};
+   auth={...candidate,token:data.jwt_administrativo,sujeito:data.sujeito_fundador};
    sessionStorage.setItem(STORE,JSON.stringify(auth));
-   form.elements.namedItem("vaultPassword").value="";
    message.textContent="Login concluído. Sessão válida até "+new Date(data.expira_em_unix*1000).toLocaleString("pt-BR")+".";
    state("Fundador autenticado","ok");
    if(page==="overview")loadOverview();
@@ -98,9 +63,8 @@ function connect(){
    state("Falha na autenticação","fail");
   }finally{button.disabled=false}
  };
- $("#clear-auth").onclick=async()=>{
+ $("#clear-auth").onclick=()=>{
   sessionStorage.removeItem(STORE);auth=null;base=API;
-  await removerChavePrivada().catch(()=>{});
   connect();state("Desconectado");
  };
 }
