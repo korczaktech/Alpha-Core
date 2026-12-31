@@ -478,18 +478,16 @@ async fn validar_requisicao_interna(State(estado): State<EstadoAplicacao>, requi
         return resposta_erro(StatusCode::CONFLICT, "requisicao_repetida", "Esta requisicao ja foi recebida anteriormente");
     }
 
-    if !aplicativo_administrativo {
-        if let Some(identidades) = &estado.identidades {
-            match identidades.registrar_sessao(&token, &dados_token).await {
-                Ok(true) => {}
-                Ok(false) => return resposta_erro(StatusCode::UNAUTHORIZED, "sessao_revogada", "A sessao do token foi revogada ou expirou"),
-                Err(_) => {
-                    return resposta_erro(
-                        StatusCode::SERVICE_UNAVAILABLE,
-                        "cofre_indisponivel",
-                        "Nao foi possivel registrar a sessao de identidade",
-                    );
-                }
+    if !aplicativo_administrativo && let Some(identidades) = &estado.identidades {
+        match identidades.registrar_sessao(&token, &dados_token).await {
+            Ok(true) => {}
+            Ok(false) => return resposta_erro(StatusCode::UNAUTHORIZED, "sessao_revogada", "A sessao do token foi revogada ou expirou"),
+            Err(_) => {
+                return resposta_erro(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "cofre_indisponivel",
+                    "Nao foi possivel registrar a sessao de identidade",
+                );
             }
         }
     }
