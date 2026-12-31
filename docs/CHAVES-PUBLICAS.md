@@ -5,9 +5,9 @@ Este arquivo contém apenas material público. Nenhuma semente privada, token ou
 ## Identidade do Alpha Core
 
 - `app_id`: `alpha-core`
-- `key_id`: `fe438682422b8103`
+- `key_id`: `b8e102f7af1a3575`
 - Algoritmo: `Ed25519`
-- Chave pública (Base64): `lwiqziV7/1ggOiPVjTo5qSZ03ZozBRrrfnjq0/rUM18=`
+- Chave pública (Base64): `w5GPuk7TPI35V2fHHka0qNIOP/i5vUZN/sXgH9Iu5pY=`
 - Versão autorizada no manifesto do projeto: `0.2.0`
 
 A chave privada correspondente é fornecida exclusivamente pelo secret `CHAVE_PRIVADA` no Render. O identificador é validado na inicialização contra a chave pública compilada.
