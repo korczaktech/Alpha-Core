@@ -125,7 +125,7 @@ if(page==="governance")$("#refresh-governance").onclick=loadGovernance;if(page==
 if(page==="identity"){$("#load-keys").onclick=async()=>{const d=await run("/api/v1/privado/identidades/chaves/consultar",{aplicativo:$("#identity-app").value.trim()},"#identity-result");if(Array.isArray(d))$("#keys").innerHTML=table(["Aplicativo","Identificador","Sujeito","Estado","Criada em","Motivo"],d.map(k=>[esc(k.aplicativo),esc(k.identificador),esc(k.sujeito||"—"),esc(k.estado),dt(k.criada_em),esc(k.motivo_revogacao||"—")]))};for(const [id,path] of [["register","/api/v1/privado/identidades/chaves/registrar"],["revoke-key","/api/v1/privado/identidades/chaves/revogar"],["revoke-token","/api/v1/privado/identidades/tokens/revogar"]])$("#"+id).onsubmit=e=>{e.preventDefault();const body=Object.fromEntries(new FormData(e.currentTarget));if(!body.sujeito)delete body.sujeito;run(path,body,"#identity-result")};$("#issue-omega-token").onsubmit=async e=>{e.preventDefault();const button=e.currentTarget.querySelector("button[type=submit]");button.disabled=true;result("#omega-token-result","Emitindo token de serviço...");try{const body=Object.fromEntries(new FormData(e.currentTarget));const data=await signed("/api/v1/privado/armazenamento/servico/token",body);result("#omega-token-result",data);state("Token Omega emitido — copie diretamente para o segredo ALPHA_CORE_TOKEN no Render","ok")}catch(error){result("#omega-token-result",error.message);state("Falha ao emitir token Omega","fail")}finally{button.disabled=false}}}
 if(auth){
  (async()=>{try{
-  await signed("/api/v1/privado/telemetria/saude",{});
+  await signed("/api/v1/gateway/verificar",{});
   state("Fundador autenticado","ok");
   if(page==="overview")loadOverview();
   if(page==="telemetry")loadTelemetry();
