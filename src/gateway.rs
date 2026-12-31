@@ -264,7 +264,7 @@ async fn validar_requisicao_interna(State(estado): State<EstadoAplicacao>, requi
         }
     };
 
-    let mut dados_token = match validar_token(&token, &estado.configuracao) {
+    let dados_token = match validar_token(&token, &estado.configuracao) {
         Ok(dados) => dados,
         Err(_) => {
             return resposta_erro(StatusCode::UNAUTHORIZED, "token_invalido", "A autenticacao da requisicao nao foi aceita");
@@ -469,7 +469,10 @@ async fn validar_requisicao_interna(State(estado): State<EstadoAplicacao>, requi
             }
         }
     } else {
-        estado.protetor_repeticao.registrar(format!("{aplicativo}:{identificador_chave}:{nonce}"), validade).await
+        estado
+            .protetor_repeticao
+            .registrar(format!("{aplicativo}:{identificador_chave}:{nonce}"), validade)
+            .await
     };
     if !nonce_novo {
         return resposta_erro(StatusCode::CONFLICT, "requisicao_repetida", "Esta requisicao ja foi recebida anteriormente");
