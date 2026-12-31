@@ -271,53 +271,28 @@ async fn validar_requisicao_interna(State(estado): State<EstadoAplicacao>, requi
         }
     };
 
-    if let (Some(identidades), Some(identificador)) = (&estado.identidades, &dados_token.identificador_token) {
-        match identidades.token_revogado(identificador).await {
-            Ok(true) => return resposta_erro(StatusCode::UNAUTHORIZED, "token_revogado", "O token foi revogado"),
-            Ok(false) => {}
-            Err(_) => {
-                return resposta_erro(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "cofre_indisponivel",
-                    "Nao foi possivel validar o estado da identidade",
-                );
-            }
-        }
-    }
+    let aplicativo_administrativo = aplicativo == estado.configuracao.aplicativo_administrativo;
 
-    if aplicativo == estado.configuracao.aplicativo_administrativo {
-        let Some(identidades) = &estado.identidades else {
-            return resposta_erro(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "cofre_indisponivel",
-                "O registro central de identidades nao esta disponivel",
-            );
-        };
-        let permissoes_centrais = match identidades.permissoes_fundador(&dados_token.sujeito, &aplicativo).await {
-            Ok(permissoes) => permissoes,
-            Err(_) => {
-                return resposta_erro(
-                    StatusCode::FORBIDDEN,
-                    "fundador_nao_autorizado",
-                    "O fundador nao esta ativo no registro central do MongoDB",
-                );
-            }
-        };
-        dados_token.permissoes.retain(|permissao| {
-            permissoes_centrais.iter().any(|central| central == permissao)
-                || (permissao == "admin:*" && permissoes_centrais.iter().any(|central| central == "admin:*"))
-        });
-        match identidades.sessao_ativa(&token).await {
-            Ok(true) => {}
-            Ok(false) => return resposta_erro(StatusCode::UNAUTHORIZED, "sessao_inativa", "A sessao administrativa nao esta ativa no MongoDB"),
-            Err(_) => {
-                return resposta_erro(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "cofre_indisponivel",
-                    "Nao foi possivel consultar a sessao no MongoDB",
-                );
+    // O alpha-admin usa JWT stateless: sua autenticacao nao consulta MongoDB.
+    // Revogacao persistente continua aplicada aos demais aplicativos.
+    if !aplicativo_administrativo {
+        if let (Some(identidades), Some(identificador)) = (&estado.identidades, &dados_token.identificador_token) {
+            match identidades.token_revogado(identificador).await {
+                Ok(true) => return resposta_erro(StatusCode::UNAUTHORIZED, "token_revogado", "O token foi revogado"),
+                Ok(false) => {}
+                Err(_) => {
+                    return resposta_erro(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "cofre_indisponivel",
+                        "Nao foi possivel validar o estado da identidade",
+                    );
+                }
             }
         }
+    } else if !estado.configuracao.sujeitos_fundadores.is_empty()
+        && !estado.configuracao.sujeitos_fundadores.contains(&dados_token.sujeito)
+    {
+        return resposta_erro(StatusCode::FORBIDDEN, "fundador_nao_autorizado", "O sujeito nao esta autorizado como fundador");
     }
 
     if dados_token.aplicativo != aplicativo {
@@ -358,24 +333,15 @@ async fn validar_requisicao_interna(State(estado): State<EstadoAplicacao>, requi
             "A chave de assinatura nao pertence a identidade autenticada",
         );
     }
-    if aplicativo == estado.configuracao.aplicativo_administrativo {
-        let Some(identidades) = &estado.identidades else {
-            return resposta_erro(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "cofre_indisponivel",
-                "O registro central de identidades nao esta disponivel",
-            );
-        };
-        match identidades.sujeito_da_chave(&aplicativo, &identificador_chave).await {
-            Ok(Some(sujeito)) if sujeito == dados_token.sujeito => {}
-            _ => {
-                return resposta_erro(
-                    StatusCode::FORBIDDEN,
-                    "chave_nao_vinculada",
-                    "A chave administrativa nao pertence ao sujeito autenticado",
-                );
-            }
-        }
+    if aplicativo_administrativo
+        && !estado.configuracao.sujeitos_fundadores.is_empty()
+        && !estado.configuracao.sujeitos_fundadores.contains(&dados_token.sujeito)
+    {
+        return resposta_erro(
+            StatusCode::FORBIDDEN,
+            "chave_nao_vinculada",
+            "A identidade assinada nao corresponde a um fundador autorizado",
+        );
     }
 
     let data_texto = match ler_cabecalho(&partes.headers, "x-data-assinatura") {
@@ -488,7 +454,9 @@ async fn validar_requisicao_interna(State(estado): State<EstadoAplicacao>, requi
     }
 
     let validade = validade_nonce(estado.configuracao.tolerancia_assinatura_segundos);
-    let nonce_novo = if let Some(identidades) = &estado.identidades {
+    let nonce_novo = if aplicativo_administrativo {
+        estado.protetor_repeticao.registrar(format!("{aplicativo}:{identificador_chave}:{nonce}"), validade).await
+    } else if let Some(identidades) = &estado.identidades {
         match identidades.registrar_nonce(&aplicativo, &identificador_chave, &nonce, validade).await {
             Ok(novo) => novo,
             Err(_) => {
@@ -500,25 +468,24 @@ async fn validar_requisicao_interna(State(estado): State<EstadoAplicacao>, requi
             }
         }
     } else {
-        estado
-            .protetor_repeticao
-            .registrar(format!("{aplicativo}:{identificador_chave}:{nonce}"), validade)
-            .await
+        estado.protetor_repeticao.registrar(format!("{aplicativo}:{identificador_chave}:{nonce}"), validade).await
     };
     if !nonce_novo {
         return resposta_erro(StatusCode::CONFLICT, "requisicao_repetida", "Esta requisicao ja foi recebida anteriormente");
     }
 
-    if let Some(identidades) = &estado.identidades {
-        match identidades.registrar_sessao(&token, &dados_token).await {
-            Ok(true) => {}
-            Ok(false) => return resposta_erro(StatusCode::UNAUTHORIZED, "sessao_revogada", "A sessao do token foi revogada ou expirou"),
-            Err(_) => {
-                return resposta_erro(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "cofre_indisponivel",
-                    "Nao foi possivel registrar a sessao de identidade",
-                );
+    if !aplicativo_administrativo {
+        if let Some(identidades) = &estado.identidades {
+            match identidades.registrar_sessao(&token, &dados_token).await {
+                Ok(true) => {}
+                Ok(false) => return resposta_erro(StatusCode::UNAUTHORIZED, "sessao_revogada", "A sessao do token foi revogada ou expirou"),
+                Err(_) => {
+                    return resposta_erro(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "cofre_indisponivel",
+                        "Nao foi possivel registrar a sessao de identidade",
+                    );
+                }
             }
         }
     }
