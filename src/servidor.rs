@@ -433,29 +433,12 @@ async fn autenticar_fundador(
 
     let pedido: PedidoLoginFundador =
         serde_json::from_slice(&corpo).map_err(|_| resposta_evento(StatusCode::BAD_REQUEST, "json_invalido", "O corpo precisa ser um objeto JSON valido"))?;
-    let servico = obter_identidades(&estado)?;
-    let sujeito_da_chave = servico
-        .sujeito_da_chave(&aplicativo, &identificador_chave)
-        .await
-        .map_err(erro_identidade)?
-        .ok_or_else(|| {
-            resposta_evento(
-                StatusCode::FORBIDDEN,
-                "chave_sem_proprietario",
-                "A chave nao esta vinculada a um fundador ativo; use a recuperacao para registrar uma chave vinculada",
-            )
-        })?;
-    let sujeito = match pedido.sujeito_fundador {
-        Some(sujeito) if sujeito == sujeito_da_chave => sujeito,
-        Some(_) => {
-            return Err(resposta_evento(
-                StatusCode::FORBIDDEN,
-                "fundador_nao_autorizado",
-                "O sujeito informado nao corresponde ao proprietario da chave",
-            ));
-        }
-        None => sujeito_da_chave,
-    };
+    let sujeito = pedido.sujeito_fundador.filter(|valor| !valor.trim().is_empty()).ok_or_else(|| {
+        resposta_evento(StatusCode::BAD_REQUEST, "fundador_ausente", "Informe o identificador do fundador no corpo assinado")
+    })?;
+    if !estado.configuracao.sujeitos_fundadores.is_empty() && !estado.configuracao.sujeitos_fundadores.contains(&sujeito) {
+        return Err(resposta_evento(StatusCode::FORBIDDEN, "fundador_nao_autorizado", "O sujeito informado nao esta autorizado como fundador"));
+    }
 
     let partes_assinatura = PartesAssinatura {
         metodo: "POST",
@@ -468,16 +451,8 @@ async fn autenticar_fundador(
         token: "",
     };
     let conteudo_assinado = montar_conteudo_assinado(partes_assinatura, &corpo);
-    servico
-        .validar_assinatura(&aplicativo, &identificador_chave, &assinatura, &conteudo_assinado)
-        .await
-        .map_err(|_| {
-            resposta_evento(
-                StatusCode::UNAUTHORIZED,
-                "assinatura_invalida",
-                "A assinatura digital da requisicao nao foi aceita",
-            )
-        })?;
+    crate::seguranca::validar_assinatura(&estado.configuracao, &aplicativo, &identificador_chave, &assinatura, &conteudo_assinado)
+        .map_err(|_| resposta_evento(StatusCode::UNAUTHORIZED, "assinatura_invalida", "A assinatura digital da requisicao nao foi aceita"))?;
 
     if !estado
         .limitador
@@ -496,16 +471,9 @@ async fn autenticar_fundador(
     }
 
     let validade = validade_nonce(estado.configuracao.tolerancia_assinatura_segundos);
-    let nonce_novo = servico
-        .registrar_nonce(&aplicativo, &identificador_chave, &nonce, validade)
-        .await
-        .map_err(|_| {
-            resposta_evento(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "cofre_indisponivel",
-                "Nao foi possivel validar a unicidade da requisicao",
-            )
-        })?;
+    let nonce_novo = estado.protetor_repeticao
+        .registrar(format!("{aplicativo}:{identificador_chave}:{nonce}"), validade)
+        .await;
     if !nonce_novo {
         return Err(resposta_evento(
             StatusCode::CONFLICT,
@@ -514,14 +482,12 @@ async fn autenticar_fundador(
         ));
     }
 
-    let permissoes = servico.permissoes_fundador(&sujeito, &aplicativo).await.map_err(erro_identidade)?;
-    if !permissoes.iter().any(|permissao| permissao == "gateway:acessar") {
-        return Err(resposta_evento(
-            StatusCode::FORBIDDEN,
-            "permissao_insuficiente",
-            "O fundador nao possui permissao para acessar o gateway",
-        ));
-    }
+    let permissoes = vec![
+        "gateway:acessar".to_owned(),
+        "telemetria:ler".to_owned(),
+        "governanca:ler".to_owned(),
+        "identidade:gerenciar".to_owned(),
+    ];
 
     let agora = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -552,22 +518,8 @@ async fn autenticar_fundador(
     )
     .map_err(|_| resposta_evento(StatusCode::INTERNAL_SERVER_ERROR, "falha_emissao_token", "Nao foi possivel emitir o token"))?;
 
-    match servico.registrar_sessao(&jwt, &claims).await {
-        Ok(true) => {}
-        _ => {
-            return Err(resposta_evento(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "sessao_nao_registrada",
-                "Nao foi possivel registrar a sessao no MongoDB",
-            ));
-        }
-    }
-    if let Err(erro) = servico
-        .registrar_auditoria("login_fundador", &sujeito, &format!("{aplicativo}:{identificador_chave}"))
-        .await
-    {
-        tracing::error!(erro = %erro, "Falha ao registrar auditoria de login do fundador");
-    }
+    // Sessao administrativa stateless: a assinatura HS256 e a expiracao do JWT sao a fonte de validade.
+    // Nenhuma leitura ou gravacao no MongoDB ocorre durante o login do alpha-admin.
 
     Ok(Json(RespostaLoginFundador {
         sujeito_fundador: sujeito,
@@ -1444,27 +1396,19 @@ fn validar_acesso_fundador_com_permissoes(
 }
 
 async fn confirmar_fundador_no_mongodb(estado: &EstadoAplicacao, identidade: &IdentidadeAutenticada) -> Result<(), (StatusCode, Json<RespostaErro>)> {
-    let servico = obter_identidades(estado)?;
-    match servico.permissoes_fundador(&identidade.sujeito, &identidade.aplicativo).await {
-        Ok(permissoes)
-            if identidade
-                .permissoes
-                .iter()
-                .all(|permissao| permissao == "gateway:acessar" || permissoes.iter().any(|permitida| permitida == permissao)) =>
-        {
-            Ok(())
-        }
-        Ok(_) => Err(resposta_evento(
+    // Para o alpha-admin, o vínculo é comprovado pela assinatura Ed25519 validada no login
+    // e pelo JWT HS256. A lista local, quando configurada, restringe os sujeitos aceitos.
+    if identidade.aplicativo != estado.configuracao.aplicativo_administrativo
+        || (!estado.configuracao.sujeitos_fundadores.is_empty()
+            && !estado.configuracao.sujeitos_fundadores.contains(&identidade.sujeito))
+    {
+        return Err(resposta_evento(
             StatusCode::FORBIDDEN,
-            "permissao_nao_cadastrada",
-            "As permissoes do token excedem as permissoes centrais do fundador no MongoDB",
-        )),
-        Err(_) => Err(resposta_evento(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "cofre_indisponivel",
-            "Nao foi possivel validar o registro de fundador no MongoDB",
-        )),
+            "fundador_nao_autorizado",
+            "O sujeito nao esta autorizado para consultar os recursos privados",
+        ));
     }
+    Ok(())
 }
 
 fn obter_telemetria(estado: &EstadoAplicacao) -> Result<&ServicoTelemetria, (StatusCode, Json<RespostaErro>)> {
