@@ -433,9 +433,18 @@ async fn autenticar_fundador(
 
     let pedido: PedidoLoginFundador =
         serde_json::from_slice(&corpo).map_err(|_| resposta_evento(StatusCode::BAD_REQUEST, "json_invalido", "O corpo precisa ser um objeto JSON valido"))?;
-    let sujeito = pedido.sujeito_fundador.filter(|valor| !valor.trim().is_empty()).ok_or_else(|| {
-        resposta_evento(StatusCode::BAD_REQUEST, "fundador_ausente", "Informe o identificador do fundador no corpo assinado")
-    })?;
+    let sujeito = match pedido.sujeito_fundador.filter(|valor| !valor.trim().is_empty()) {
+        Some(sujeito) => sujeito,
+        None if estado.configuracao.sujeitos_fundadores.len() == 1 => estado.configuracao.sujeitos_fundadores.iter().next().cloned().unwrap_or_default(),
+        None if estado.configuracao.sujeitos_fundadores.is_empty() => "fundador-principal".to_owned(),
+        None => {
+            return Err(resposta_evento(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "fundador_ambiguo",
+                "Configure exatamente um sujeito fundador para o login sem consulta ao banco",
+            ));
+        }
+    };
     if !estado.configuracao.sujeitos_fundadores.is_empty() && !estado.configuracao.sujeitos_fundadores.contains(&sujeito) {
         return Err(resposta_evento(StatusCode::FORBIDDEN, "fundador_nao_autorizado", "O sujeito informado nao esta autorizado como fundador"));
     }
