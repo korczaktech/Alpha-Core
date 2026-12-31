@@ -289,9 +289,7 @@ async fn validar_requisicao_interna(State(estado): State<EstadoAplicacao>, requi
                 }
             }
         }
-    } else if !estado.configuracao.sujeitos_fundadores.is_empty()
-        && !estado.configuracao.sujeitos_fundadores.contains(&dados_token.sujeito)
-    {
+    } else if !estado.configuracao.sujeitos_fundadores.is_empty() && !estado.configuracao.sujeitos_fundadores.contains(&dados_token.sujeito) {
         return resposta_erro(StatusCode::FORBIDDEN, "fundador_nao_autorizado", "O sujeito nao esta autorizado como fundador");
     }
 
@@ -455,7 +453,10 @@ async fn validar_requisicao_interna(State(estado): State<EstadoAplicacao>, requi
 
     let validade = validade_nonce(estado.configuracao.tolerancia_assinatura_segundos);
     let nonce_novo = if aplicativo_administrativo {
-        estado.protetor_repeticao.registrar(format!("{aplicativo}:{identificador_chave}:{nonce}"), validade).await
+        estado
+            .protetor_repeticao
+            .registrar(format!("{aplicativo}:{identificador_chave}:{nonce}"), validade)
+            .await
     } else if let Some(identidades) = &estado.identidades {
         match identidades.registrar_nonce(&aplicativo, &identificador_chave, &nonce, validade).await {
             Ok(novo) => novo,
