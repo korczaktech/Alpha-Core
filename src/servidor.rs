@@ -446,7 +446,11 @@ async fn autenticar_fundador(
         }
     };
     if !estado.configuracao.sujeitos_fundadores.is_empty() && !estado.configuracao.sujeitos_fundadores.contains(&sujeito) {
-        return Err(resposta_evento(StatusCode::FORBIDDEN, "fundador_nao_autorizado", "O sujeito informado nao esta autorizado como fundador"));
+        return Err(resposta_evento(
+            StatusCode::FORBIDDEN,
+            "fundador_nao_autorizado",
+            "O sujeito informado nao esta autorizado como fundador",
+        ));
     }
 
     let partes_assinatura = PartesAssinatura {
@@ -460,8 +464,13 @@ async fn autenticar_fundador(
         token: "",
     };
     let conteudo_assinado = montar_conteudo_assinado(partes_assinatura, &corpo);
-    crate::seguranca::validar_assinatura(&estado.configuracao, &aplicativo, &identificador_chave, &assinatura, &conteudo_assinado)
-        .map_err(|_| resposta_evento(StatusCode::UNAUTHORIZED, "assinatura_invalida", "A assinatura digital da requisicao nao foi aceita"))?;
+    crate::seguranca::validar_assinatura(&estado.configuracao, &aplicativo, &identificador_chave, &assinatura, &conteudo_assinado).map_err(|_| {
+        resposta_evento(
+            StatusCode::UNAUTHORIZED,
+            "assinatura_invalida",
+            "A assinatura digital da requisicao nao foi aceita",
+        )
+    })?;
 
     if !estado
         .limitador
@@ -480,7 +489,8 @@ async fn autenticar_fundador(
     }
 
     let validade = validade_nonce(estado.configuracao.tolerancia_assinatura_segundos);
-    let nonce_novo = estado.protetor_repeticao
+    let nonce_novo = estado
+        .protetor_repeticao
         .registrar(format!("{aplicativo}:{identificador_chave}:{nonce}"), validade)
         .await;
     if !nonce_novo {
@@ -1408,8 +1418,7 @@ fn confirmar_fundador_configurado(estado: &EstadoAplicacao, identidade: &Identid
     // Para o alpha-admin, o vínculo é comprovado pela assinatura Ed25519 validada no login
     // e pelo JWT HS256. A lista local, quando configurada, restringe os sujeitos aceitos.
     if identidade.aplicativo != estado.configuracao.aplicativo_administrativo
-        || (!estado.configuracao.sujeitos_fundadores.is_empty()
-            && !estado.configuracao.sujeitos_fundadores.contains(&identidade.sujeito))
+        || (!estado.configuracao.sujeitos_fundadores.is_empty() && !estado.configuracao.sujeitos_fundadores.contains(&identidade.sujeito))
     {
         return Err(resposta_evento(
             StatusCode::FORBIDDEN,
