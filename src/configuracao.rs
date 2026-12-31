@@ -68,7 +68,7 @@ impl Configuracao {
             sujeitos_fundadores: HashSet::new(),
             intervalo_telemetria_segundos: 60,
             retencao_telemetria_dias: 90,
-            identificador_chave_servidor: "fe438682422b8103".to_owned(),
+            identificador_chave_servidor: "b8e102f7af1a3575".to_owned(),
             chave_privada_servidor: Some(carregar_semente_privada_servidor()?),
         })
     }
@@ -93,7 +93,7 @@ fn carregar_semente_privada_servidor() -> Result<[u8; 32], String> {
     let semente: [u8; 32] = bytes.try_into().map_err(|_| "CHAVE_PRIVADA precisa conter exatamente 32 bytes".to_owned())?;
     let chave = SigningKey::from_bytes(&semente);
     let identificador = hex::encode(&Sha256::digest(chave.verifying_key().to_bytes())[..8]);
-    if identificador != "fe438682422b8103" {
+    if identificador != "b8e102f7af1a3575" {
         return Err("CHAVE_PRIVADA nao corresponde a chave publica compilada do Alpha Core".to_owned());
     }
     Ok(semente)
@@ -128,7 +128,7 @@ fn carregar_chaves_aplicativos() -> Result<HashMap<String, HashMap<String, Verif
         ("alpha-admin", "admin-web-01", "i20VKtEX8u70+vre3NrUVuz+v5r2OHOEnWulyGeREv4="),
         ("vault", "8ddff5b3-8196-49e1-919f-9d3eee593cd1", "MAfZBgXRMqC9qWr24hNDUdq6ktkuJ1rfMoDUZEaj5ek="),
         ("vault", "37cae30c-d11c-41d2-9d54-18ac270ea6ac", "sAc/+p5Vz2g+EwVyubRjP1baMXnJZtgdHjOJ5JGQRxk="),
-        ("alpha-core", "fe438682422b8103", "lwiqziV7/1ggOiPVjTo5qSZ03ZozBRrrfnjq0/rUM18="),
+        ("alpha-core", "b8e102f7af1a3575", "w5GPuk7TPI35V2fHHka0qNIOP/i5vUZN/sXgH9Iu5pY="),
     ];
     let mut apps: HashMap<String, HashMap<String, VerifyingKey>> = HashMap::new();
     for (app, id, encoded) in registros {
