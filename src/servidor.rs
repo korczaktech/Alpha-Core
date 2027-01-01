@@ -1852,14 +1852,14 @@ mod testes {
         let hash_corpo = hex::encode(Sha256::digest(corpo));
         let hash_token = hex::encode(Sha256::digest(token.as_bytes()));
         let canonico = if let Some(idempotency_key) = chave_idempotencia {
-            format!("ALPHA-CORE-REQUEST-V2\n{metodo}\n{caminho}\nvault\n1.0.0\n{chave_id}\n{data}\n{nonce}\n{idempotency_key}\n{hash_token}\n{hash_corpo}")
+            format!("ALPHA-CORE-REQUEST-V2\n{metodo}\n{caminho}\nvault\n0.1.0\n{chave_id}\n{data}\n{nonce}\n{idempotency_key}\n{hash_token}\n{hash_corpo}")
         } else {
-            format!("ALPHA-CORE-REQUEST-V1\n{metodo}\n{caminho}\nvault\n1.0.0\n{chave_id}\n{data}\n{nonce}\n{hash_token}\n{hash_corpo}")
+            format!("ALPHA-CORE-REQUEST-V1\n{metodo}\n{caminho}\nvault\n0.1.0\n{chave_id}\n{data}\n{nonce}\n{hash_token}\n{hash_corpo}")
         };
         let assinatura = STANDARD.encode(chave.sign(canonico.as_bytes()).to_bytes());
         let versao_assinatura = if chave_idempotencia.is_some() { "2" } else { "1" };
         let mut requisicao = format!(
-            "{metodo} {caminho} HTTP/1.1\r\nHost: {endereco}\r\nConnection: close\r\nAuthorization: Bearer {token}\r\nx-aplicativo: vault\r\nx-versao-aplicativo: 1.0.0\r\nx-chave-id: {chave_id}\r\nx-data-assinatura: {data}\r\nx-nonce: {nonce}\r\nx-versao-assinatura: {versao_assinatura}\r\nx-assinatura: {assinatura}\r\ncontent-type: {tipo_conteudo}\r\ncontent-length: {}\r\n",
+            "{metodo} {caminho} HTTP/1.1\r\nHost: {endereco}\r\nConnection: close\r\nAuthorization: Bearer {token}\r\nx-aplicativo: vault\r\nx-versao-aplicativo: 0.1.0\r\nx-chave-id: {chave_id}\r\nx-data-assinatura: {data}\r\nx-nonce: {nonce}\r\nx-versao-assinatura: {versao_assinatura}\r\nx-assinatura: {assinatura}\r\ncontent-type: {tipo_conteudo}\r\ncontent-length: {}\r\n",
             corpo.len()
         );
         if let Some(idempotency_key) = chave_idempotencia {
