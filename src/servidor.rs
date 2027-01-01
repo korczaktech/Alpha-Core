@@ -2130,9 +2130,9 @@ mod testes {
             "/api/v1/armazenamento/referencias/remover",
             &referencia,
             "application/json",
-            &token_cliente,
-            "omega-e2e-client-key",
-            &chave_cliente,
+            &token,
+            "37cae30c-d11c-41d2-9d54-18ac270ea6ac",
+            &chave,
             None,
         )
         .unwrap();
