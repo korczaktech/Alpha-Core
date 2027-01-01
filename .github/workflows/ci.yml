@@ -59,7 +59,7 @@ jobs:
       - name: Run tests
         run: cargo test --workspace --all-targets --all-features
       - name: Build real Omega server for end-to-end integration
-        run: cargo build --manifest-path KZ-Vault/Omega/Cargo.toml -p omega-server
+        run: cargo build --manifest-path KZ-Vault/Omega/Cargo.toml -p omega-server --features omega-server/e2e-test-keys
 
 
       - name: Test Omega commit persistence in MongoDB
