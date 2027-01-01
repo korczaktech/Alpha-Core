@@ -1908,9 +1908,19 @@ mod testes {
         configuracao.mongodb_uri = uri;
         configuracao.mongodb_banco = banco_nome.clone();
         configuracao.versoes_aplicativos.insert("vault".to_owned(), vec!["0.1.0".to_owned()]);
+        let chave_cliente = SigningKey::from_bytes(&[42_u8; 32]);
         configuracao.chaves_aplicativos.insert(
             "vault".to_owned(),
-            HashMap::from([("37cae30c-d11c-41d2-9d54-18ac270ea6ac".to_owned(), chave.verifying_key())]),
+            HashMap::from([
+                (
+                    "37cae30c-d11c-41d2-9d54-18ac270ea6ac".to_owned(),
+                    chave.verifying_key(),
+                ),
+                (
+                    "omega-e2e-client-key".to_owned(),
+                    chave_cliente.verifying_key(),
+                ),
+            ]),
         );
         let armazenamento = ServicoArmazenamento::conectar(&cliente, &banco_nome).await.unwrap();
         let identidades = ServicoIdentidades::conectar(&cliente, &configuracao).await.unwrap();
@@ -1954,6 +1964,26 @@ mod testes {
             &EncodingKey::from_secret(&configuracao.segredo_token),
         )
         .unwrap();
+        let dados_token_cliente = DadosToken {
+            sujeito: "conta-omega-e2e".to_owned(),
+            aplicativo: "vault".to_owned(),
+            identificador_chave: "omega-e2e-client-key".to_owned(),
+            permissoes: vec![
+                "gateway:acessar".to_owned(),
+                "omega:acessar".to_owned(),
+            ],
+            expira_em: agora + 900,
+            emissor: "korczaktech".to_owned(),
+            audiencia: "alpha-core".to_owned(),
+            plano: None,
+            identificador_token: None,
+        };
+        let token_cliente = encode(
+            &Header::new(Algorithm::HS256),
+            &dados_token_cliente,
+            &EncodingKey::from_secret(&configuracao.segredo_token),
+        )
+        .unwrap();
         let omega_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let omega_endereco = omega_listener.local_addr().unwrap();
         drop(omega_listener);
@@ -1961,7 +1991,6 @@ mod testes {
         fs::create_dir_all(&omega_dados).unwrap();
         let semente = [21_u8; 32];
         let chave_publica = STANDARD.encode(chave.verifying_key().to_bytes());
-        let chave_cliente = SigningKey::from_bytes(&[42_u8; 32]);
         let chave_publica_cliente = STANDARD.encode(chave_cliente.verifying_key().to_bytes());
         let chaves_publicas = serde_json::json!({
             "vault": { "omega-e2e-client-key": chave_publica_cliente }
@@ -1996,7 +2025,7 @@ mod testes {
                 "/health",
                 b"",
                 "application/json",
-                &token,
+                &token_cliente,
                 "omega-e2e-client-key",
                 &chave_cliente,
                 None,
@@ -2023,7 +2052,7 @@ mod testes {
             &format!("/api/v1/chunks/{cas_hex}"),
             &payload,
             "application/octet-stream",
-            &token,
+            &token_cliente,
             "omega-e2e-client-key",
             &chave_cliente,
             None,
@@ -2051,7 +2080,7 @@ mod testes {
             "/api/v1/manifests/commit",
             &corpo_commit,
             "application/json",
-            &token,
+            &token_cliente,
             "omega-e2e-client-key",
             &chave_cliente,
             Some(idempotency_key),
@@ -2065,7 +2094,7 @@ mod testes {
         for _ in 0..100 {
             if commits
                 .find_one(mongodb::bson::doc! {
-                    "account_id": "omega-service",
+                    "account_id": "conta-omega-e2e",
                     "idempotency_key": idempotency_key
                 })
                 .await
@@ -2100,7 +2129,7 @@ mod testes {
         assert!(callback_entregue, "Omega nao confirmou a entrega do callback");
 
         let referencia = serde_json::to_vec(&serde_json::json!({
-            "account_id": "omega-service",
+            "account_id": "conta-omega-e2e",
             "file_id": "arquivo-omega-e2e"
         }))
         .unwrap();
@@ -2110,7 +2139,7 @@ mod testes {
             "/api/v1/armazenamento/referencias/remover",
             &referencia,
             "application/json",
-            &token,
+            &token_cliente,
             "omega-e2e-client-key",
             &chave_cliente,
             None,
@@ -2138,7 +2167,7 @@ mod testes {
             "/api/v1/gc/run",
             &gc_body,
             "application/json",
-            &token,
+            &token_cliente,
             "omega-e2e-client-key",
             &chave_cliente,
             None,
