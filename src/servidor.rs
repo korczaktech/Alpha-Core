@@ -1907,15 +1907,10 @@ mod testes {
         let (mut configuracao, chave) = configuracao_teste();
         configuracao.mongodb_uri = uri;
         configuracao.mongodb_banco = banco_nome.clone();
-        configuracao
-            .versoes_aplicativos
-            .insert("vault".to_owned(), vec!["0.1.0".to_owned()]);
+        configuracao.versoes_aplicativos.insert("vault".to_owned(), vec!["0.1.0".to_owned()]);
         configuracao.chaves_aplicativos.insert(
             "vault".to_owned(),
-            HashMap::from([(
-                "37cae30c-d11c-41d2-9d54-18ac270ea6ac".to_owned(),
-                chave.verifying_key(),
-            )]),
+            HashMap::from([("37cae30c-d11c-41d2-9d54-18ac270ea6ac".to_owned(), chave.verifying_key())]),
         );
         let armazenamento = ServicoArmazenamento::conectar(&cliente, &banco_nome).await.unwrap();
         let identidades = ServicoIdentidades::conectar(&cliente, &configuracao).await.unwrap();
@@ -1993,8 +1988,17 @@ mod testes {
 
         let mut omega_pronto = false;
         for _ in 0..100 {
-            if let Ok((status, _)) = requisicao_http_omega(omega_endereco, "GET", "/health", b"", "application/json", &token, "37cae30c-d11c-41d2-9d54-18ac270ea6ac", &chave, None)
-                && status == 200
+            if let Ok((status, _)) = requisicao_http_omega(
+                omega_endereco,
+                "GET",
+                "/health",
+                b"",
+                "application/json",
+                &token,
+                "37cae30c-d11c-41d2-9d54-18ac270ea6ac",
+                &chave,
+                None,
+            ) && status == 200
             {
                 omega_pronto = true;
                 break;
