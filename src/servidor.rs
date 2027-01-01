@@ -1961,8 +1961,10 @@ mod testes {
         fs::create_dir_all(&omega_dados).unwrap();
         let semente = [21_u8; 32];
         let chave_publica = STANDARD.encode(chave.verifying_key().to_bytes());
+        let chave_cliente = SigningKey::from_bytes(&[42_u8; 32]);
+        let chave_publica_cliente = STANDARD.encode(chave_cliente.verifying_key().to_bytes());
         let chaves_publicas = serde_json::json!({
-            "vault": { "37cae30c-d11c-41d2-9d54-18ac270ea6ac": chave_publica }
+            "vault": { "omega-e2e-client-key": chave_publica_cliente }
         });
         let mut omega = Command::new(omega_binario)
             .env("ALPHA_CORE_COMMIT_URL", format!("http://{alpha_endereco}/api/v1/armazenamento/commits"))
@@ -1977,7 +1979,7 @@ mod testes {
             .env("ALPHA_CORE_KEY_ID", "37cae30c-d11c-41d2-9d54-18ac270ea6ac")
             .env("ALPHA_CORE_SIGNING_SEED_BASE64", STANDARD.encode(semente))
             .env("OMEGA_E2E_PUBLIC_KEY_BASE64", &chave_publica)
-            .env("OMEGA_PUBLIC_KEYS_JSON", chaves_publicas.to_string())
+            .env("OMEGA_E2E_PUBLIC_KEYS_JSON", chaves_publicas.to_string())
             .env("OMEGA_UPLOAD_LEASE_TTL_SECS", "30")
             .env("OMEGA_BIND", omega_endereco.to_string())
             .env("OMEGA_DATA_DIR", &omega_dados)
@@ -1995,8 +1997,8 @@ mod testes {
                 b"",
                 "application/json",
                 &token,
-                "37cae30c-d11c-41d2-9d54-18ac270ea6ac",
-                &chave,
+                "omega-e2e-client-key",
+                &chave_cliente,
                 None,
             ) && status == 200
             {
@@ -2022,8 +2024,8 @@ mod testes {
             &payload,
             "application/octet-stream",
             &token,
-            "37cae30c-d11c-41d2-9d54-18ac270ea6ac",
-            &chave,
+            "omega-e2e-client-key",
+            &chave_cliente,
             None,
         )
         .unwrap();
@@ -2050,8 +2052,8 @@ mod testes {
             &corpo_commit,
             "application/json",
             &token,
-            "37cae30c-d11c-41d2-9d54-18ac270ea6ac",
-            &chave,
+            "omega-e2e-client-key",
+            &chave_cliente,
             Some(idempotency_key),
         )
         .unwrap();
@@ -2109,8 +2111,8 @@ mod testes {
             &referencia,
             "application/json",
             &token,
-            "37cae30c-d11c-41d2-9d54-18ac270ea6ac",
-            &chave,
+            "omega-e2e-client-key",
+            &chave_cliente,
             None,
         )
         .unwrap();
@@ -2137,8 +2139,8 @@ mod testes {
             &gc_body,
             "application/json",
             &token,
-            "37cae30c-d11c-41d2-9d54-18ac270ea6ac",
-            &chave,
+            "omega-e2e-client-key",
+            &chave_cliente,
             None,
         )
         .unwrap();
