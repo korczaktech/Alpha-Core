@@ -1907,10 +1907,10 @@ mod testes {
         let (mut configuracao, chave) = configuracao_teste();
         configuracao.mongodb_uri = uri;
         configuracao.mongodb_banco = banco_nome.clone();
-        configuracao.versoes_aplicativos.insert("vault".to_owned(), vec!["1.0.0".to_owned()]);
+        configuracao.versoes_aplicativos.insert("vault".to_owned(), vec!["0.1.0".to_owned()]);
         configuracao
             .chaves_aplicativos
-            .insert("vault".to_owned(), HashMap::from([("omega-e2e-key".to_owned(), chave.verifying_key())]));
+            .insert("vault".to_owned(), HashMap::from([("37cae30c-d11c-41d2-9d54-18ac270ea6ac".to_owned(), chave.verifying_key())]));
         let armazenamento = ServicoArmazenamento::conectar(&cliente, &banco_nome).await.unwrap();
         let identidades = ServicoIdentidades::conectar(&cliente, &configuracao).await.unwrap();
         let aplicacao = construir_aplicacao_com_servicos(
@@ -1931,7 +1931,7 @@ mod testes {
         let dados_token = DadosToken {
             sujeito: "conta-omega-e2e".to_owned(),
             aplicativo: "vault".to_owned(),
-            identificador_chave: "omega-e2e-key".to_owned(),
+            identificador_chave: "37cae30c-d11c-41d2-9d54-18ac270ea6ac".to_owned(),
             permissoes: vec![
                 "gateway:acessar".to_owned(),
                 "omega:auth:validate".to_owned(),
@@ -1961,7 +1961,7 @@ mod testes {
         let semente = [21_u8; 32];
         let chave_publica = STANDARD.encode(chave.verifying_key().to_bytes());
         let chaves_publicas = serde_json::json!({
-            "vault": { "omega-e2e-key": chave_publica }
+            "vault": { "37cae30c-d11c-41d2-9d54-18ac270ea6ac": chave_publica }
         });
         let mut omega = Command::new(omega_binario)
             .env("ALPHA_CORE_COMMIT_URL", format!("http://{alpha_endereco}/api/v1/armazenamento/commits"))
@@ -1972,9 +1972,10 @@ mod testes {
             )
             .env("ALPHA_CORE_TOKEN", &token)
             .env("ALPHA_CORE_APPLICATION", "vault")
-            .env("ALPHA_CORE_VERSION", "1.0.0")
-            .env("ALPHA_CORE_KEY_ID", "omega-e2e-key")
+            .env("ALPHA_CORE_VERSION", "0.1.0")
+            .env("ALPHA_CORE_KEY_ID", "37cae30c-d11c-41d2-9d54-18ac270ea6ac")
             .env("ALPHA_CORE_SIGNING_SEED_BASE64", STANDARD.encode(semente))
+            .env("OMEGA_E2E_PUBLIC_KEY_BASE64", &chave_publica)
             .env("OMEGA_PUBLIC_KEYS_JSON", chaves_publicas.to_string())
             .env("OMEGA_UPLOAD_LEASE_TTL_SECS", "30")
             .env("OMEGA_BIND", omega_endereco.to_string())
@@ -1986,7 +1987,7 @@ mod testes {
 
         let mut omega_pronto = false;
         for _ in 0..100 {
-            if let Ok((status, _)) = requisicao_http_omega(omega_endereco, "GET", "/health", b"", "application/json", &token, "omega-e2e-key", &chave, None)
+            if let Ok((status, _)) = requisicao_http_omega(omega_endereco, "GET", "/health", b"", "application/json", &token, "37cae30c-d11c-41d2-9d54-18ac270ea6ac", &chave, None)
                 && status == 200
             {
                 omega_pronto = true;
@@ -2011,7 +2012,7 @@ mod testes {
             &payload,
             "application/octet-stream",
             &token,
-            "omega-e2e-key",
+            "37cae30c-d11c-41d2-9d54-18ac270ea6ac",
             &chave,
             None,
         )
@@ -2039,7 +2040,7 @@ mod testes {
             &corpo_commit,
             "application/json",
             &token,
-            "omega-e2e-key",
+            "37cae30c-d11c-41d2-9d54-18ac270ea6ac",
             &chave,
             Some(idempotency_key),
         )
@@ -2098,7 +2099,7 @@ mod testes {
             &referencia,
             "application/json",
             &token,
-            "omega-e2e-key",
+            "37cae30c-d11c-41d2-9d54-18ac270ea6ac",
             &chave,
             None,
         )
@@ -2126,7 +2127,7 @@ mod testes {
             &gc_body,
             "application/json",
             &token,
-            "omega-e2e-key",
+            "37cae30c-d11c-41d2-9d54-18ac270ea6ac",
             &chave,
             None,
         )
