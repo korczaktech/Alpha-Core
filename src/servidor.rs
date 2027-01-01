@@ -1962,7 +1962,11 @@ mod testes {
             sujeito: "conta-omega-e2e".to_owned(),
             aplicativo: "vault".to_owned(),
             identificador_chave: "omega-e2e-client-key".to_owned(),
-            permissoes: vec!["gateway:acessar".to_owned(), "omega:acessar".to_owned()],
+            permissoes: vec![
+                "gateway:acessar".to_owned(),
+                "omega:acessar".to_owned(),
+                "omega:gc:run".to_owned(),
+            ],
             expira_em: agora + 900,
             emissor: "korczaktech".to_owned(),
             audiencia: "alpha-core".to_owned(),
@@ -2158,9 +2162,9 @@ mod testes {
             "/api/v1/gc/run",
             &gc_body,
             "application/json",
-            &token,
-            "37cae30c-d11c-41d2-9d54-18ac270ea6ac",
-            &chave,
+            &token_cliente,
+            "omega-e2e-client-key",
+            &chave_cliente,
             None,
         )
         .unwrap();
