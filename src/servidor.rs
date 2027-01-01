@@ -1930,7 +1930,7 @@ mod testes {
 
         let agora = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
         let dados_token = DadosToken {
-            sujeito: "conta-omega-e2e".to_owned(),
+            sujeito: "omega-service".to_owned(),
             aplicativo: "vault".to_owned(),
             identificador_chave: "37cae30c-d11c-41d2-9d54-18ac270ea6ac".to_owned(),
             permissoes: vec![
@@ -2063,7 +2063,7 @@ mod testes {
         for _ in 0..100 {
             if commits
                 .find_one(mongodb::bson::doc! {
-                    "account_id": "conta-omega-e2e",
+                    "account_id": "omega-service",
                     "idempotency_key": idempotency_key
                 })
                 .await
@@ -2098,7 +2098,7 @@ mod testes {
         assert!(callback_entregue, "Omega nao confirmou a entrega do callback");
 
         let referencia = serde_json::to_vec(&serde_json::json!({
-            "account_id": "conta-omega-e2e",
+            "account_id": "omega-service",
             "file_id": "arquivo-omega-e2e"
         }))
         .unwrap();
