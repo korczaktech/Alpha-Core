@@ -1912,14 +1912,8 @@ mod testes {
         configuracao.chaves_aplicativos.insert(
             "vault".to_owned(),
             HashMap::from([
-                (
-                    "37cae30c-d11c-41d2-9d54-18ac270ea6ac".to_owned(),
-                    chave.verifying_key(),
-                ),
-                (
-                    "omega-e2e-client-key".to_owned(),
-                    chave_cliente.verifying_key(),
-                ),
+                ("37cae30c-d11c-41d2-9d54-18ac270ea6ac".to_owned(), chave.verifying_key()),
+                ("omega-e2e-client-key".to_owned(), chave_cliente.verifying_key()),
             ]),
         );
         let armazenamento = ServicoArmazenamento::conectar(&cliente, &banco_nome).await.unwrap();
@@ -1968,10 +1962,7 @@ mod testes {
             sujeito: "conta-omega-e2e".to_owned(),
             aplicativo: "vault".to_owned(),
             identificador_chave: "omega-e2e-client-key".to_owned(),
-            permissoes: vec![
-                "gateway:acessar".to_owned(),
-                "omega:acessar".to_owned(),
-            ],
+            permissoes: vec!["gateway:acessar".to_owned(), "omega:acessar".to_owned()],
             expira_em: agora + 900,
             emissor: "korczaktech".to_owned(),
             audiencia: "alpha-core".to_owned(),
